@@ -102,6 +102,14 @@ compatibility and recommend.
 - **Size:** small · **Depends on:** step 0
 - **Done when:** a per-chat Show switch (Everything / Conversation / Problems)
   filters the transcript and remembers its choice per chat.
+- **Status:** built on `work/show-filter` — an Everything / Conversation /
+  Problems switch in the session header (SessionParts), remembered per chat
+  in the browser; transcript rows are shown/hidden in place by their
+  markers, like Durable's CSS classes, without re-rendering. Verified in
+  the sandbox: `pi-roam plugin check` exit 0, type check exit 0 (TS 5
+  stand-in), Biome exit 0, logic tests 4 pass, page tests 5 pass. Not yet
+  exercised live in a dev Pi (sandbox boot limits) — first live check on a
+  normal machine, with the pinned TypeScript.
 
 ### 2. Jump rail — small
 

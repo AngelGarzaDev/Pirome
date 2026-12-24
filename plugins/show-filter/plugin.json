@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "angel.show-filter",
+	"version": "0.1.0",
+	"title": "Show filter",
+	"description": "Per-chat transcript Show switch (Everything / Conversation / Problems), remembered per chat. Hides work and problem rows outside the chosen view."
+}
