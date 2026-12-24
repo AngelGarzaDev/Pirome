@@ -8,20 +8,31 @@
 # (a separate container) cannot dial it directly. The forwarder service
 # shares Pi Roam's network namespace (its loopback) and listens on port
 # 8797 of the container network, passing raw TCP through to Pi Roam without
-# touching the headers. That one listener serves both doors:
-#   - NPM:  Proxy Host forwards your domain to pi-roam:8797. Pi Roam sees
-#           the original Host header and — once you have added the domain
-#           in Settings → Public address — admits it as the https origin.
-#   - Ladder: the host-loopback publish below lands on the same listener,
-#           for the first sign-in before the domain is added (see README).
-# Raw TCP adds no X-Forwarded-* headers, which is exactly what the ladder
-# needs to count as a local request, and what NPM forwards on the domain
-# path (admitted by listed domain instead). Note the limit of that logic:
-# headers only distinguish callers who arrive THROUGH NPM or through the
-# host-loopback publish. Anyone who can dial pi-roam:8797 directly on the
-# joined network controls their own headers and can forge the ladder's
-# loopback Host — which is why the joined network should be dedicated
-# (above) and trusted.
+# touching the headers. That listener is the NPM door: NPM's Proxy Host
+# forwards your domain to pi-roam:8797; Pi Roam sees the original Host
+# header and — once you have added the domain in Settings → Public
+# address — admits it as the https origin.
+# LAN door: the lan-proxy service (Caddy, also sharing the namespace)
+# listens on 8800 inside the container and is published on ALL of the
+# host's IPv4 interfaces by default (PI_ROAM_LAN_BIND=0.0.0.0: LAN, VPN
+# and WAN alike), so LAN browsers open
+# http://<server-LAN-IP>:<PI_ROAM_PORT> directly — no domain needed. It
+# rewrites Host/Origin to Pi Roam's loopback address and strips forwarded
+# headers, so Pi Roam admits it as a local request. WARNING: that door
+# is plain HTTP — owner/invite-link tokens, sign-in, the session cookie
+# and page/API content travel unencrypted and are readable/modifiable by
+# anyone on the network path (a sign-in token is still required, but
+# cleartext lets a watcher steal one). Raw TCP from the forwarder adds
+# no X-Forwarded-* headers;
+# NPM's forwarded headers don't matter on the domain path (admitted by
+# listed domain instead). Note the limit of that logic: headers only
+# distinguish callers who arrive THROUGH NPM or through the LAN publish.
+# Anyone who can dial pi-roam:8797 directly on the joined network
+# controls their own headers and can forge the ladder's loopback Host —
+# which is why the joined network should be dedicated (below) and trusted,
+# and why, on a shared/untrusted LAN, the LAN publish should be turned
+# off (PI_ROAM_LAN_BIND=127.0.0.1): binding it to that LAN's address still
+# exposes it to every device on that LAN.
 #
 # Network: Pi Roam and NPM meet on a Docker network this file creates
 # itself (default name: pi-roam; override the name with NPM_NETWORK).
@@ -61,12 +72,17 @@ services:
       # it in .env alone — everything derives from it.
       PI_ROAM_PORT: ${PI_ROAM_PORT:-8799}
     ports:
-      # Local ladder: first sign-in / emergency local access. Bound to the
-      # host's loopback only — never reachable from the network. The host
-      # port deliberately matches Pi Roam's internal port (Pi Roam checks
-      # the browser's Host/Origin port); inside the container the forwarder
-      # itself listens on 8797, which must differ from Pi Roam's port.
-      - "127.0.0.1:${PI_ROAM_PORT:-8799}:8797/tcp"
+      # LAN access (lan-proxy below, README): published on ALL of the
+      # host's IPv4 interfaces by default, unencrypted (PI_ROAM_LAN_BIND;
+      # 127.0.0.1 for loopback-only; one IP still exposes it to that whole
+      # network). See the header warning. LAN browsers open
+      # http://<server-LAN-IP>:<PI_ROAM_PORT>. The host port deliberately
+      # matches Pi Roam's internal port; inside the container the LAN
+      # proxy listens on 8800 and the forwarder on 8797, both of which must
+      # differ from Pi Roam's port. There is no separate loopback ladder
+      # publish any more: 127.0.0.1:<port> on the host reaches this same
+      # LAN proxy.
+      - "${PI_ROAM_LAN_BIND:-0.0.0.0}:${PI_ROAM_PORT:-8799}:8800/tcp"
     volumes:
       # All Pi Roam data, vault keys included (see Dockerfile), in a host
       # folder YOU choose with PI_ROAM_HOST_DIR (required, absolute path;
@@ -115,10 +131,10 @@ services:
     restart: unless-stopped
     # Shares Pi Roam's network namespace: reachable by NPM as pi-roam:8797
     # on the joined network, and it dials Pi Roam over loopback.
-    # WARNING: never restart pi-roam alone — the forwarder lives in Pi Roam's
-    # network namespace, so a pi-roam-only restart strands it in the old
-    # namespace (both look "running", site + ladder dead, and a plain
-    # up -d will not recreate it). Always restart BOTH together:
+    # WARNING: never restart pi-roam alone — the forwarder (and lan-proxy)
+    # live in Pi Roam's network namespace, so a pi-roam-only restart strands
+    # them in the old namespace (all look "running", site + LAN dead, and a
+    # plain up -d will not recreate them). Always restart ALL together:
     # docker compose -f compose.npm.yaml restart
     # (Networks/ports keys on this service would be ignored in this mode.)
     network_mode: service:pi-roam
@@ -142,6 +158,44 @@ services:
     # Roam's socket exists, and answers connection-refused until then.
     # A healthy gate would strand it if Pi Roam's first start outran the
     # health window.
+    depends_on:
+      pi-roam:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  lan-proxy:
+    # LAN door (see header): Caddy sharing Pi Roam's namespace, listening
+    # on 8800 inside the container. Published on the host's IPv4
+    # interfaces (by default: all of them) by the pi-roam service's ports
+    # rule above. Same pinned image as the
+    # Caddy variant's front door; here it terminates no TLS and knows no
+    # domain — it forwards to loopback as a local request (see
+    # Caddyfile.lan). No certificates or config state to store.
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    restart: unless-stopped
+    network_mode: service:pi-roam
+    mem_limit: 256m
+    cpus: "0.50"
+    pids_limit: 64
+    environment:
+      PI_ROAM_PORT: ${PI_ROAM_PORT:-8799}
+    volumes:
+      - ./Caddyfile.lan:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      # Caddy's data/config homes, scratch only (no certificates here); the
+      # root filesystem stays read-only.
+      - /data:size=16m
+      - /config:size=16m
+      - /tmp:size=64m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       pi-roam:
         condition: service_started
