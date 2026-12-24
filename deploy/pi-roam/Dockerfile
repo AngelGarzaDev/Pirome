@@ -27,15 +27,17 @@ ENV PI_ROAM_ROOT=/data \
     XDG_RUNTIME_DIR=/data/runtime \
     SHELL=/bin/bash
 
-# Everything Pi Roam persists lives under /data (one volume):
+# Everything Pi Roam persists lives under /data (one bind-mounted folder):
 #   pi/                       its --dir directory: pi.json, plugins/, stores, logs/, cache/
 #   .pi.secrets-key-*/        the secrets-vault keys. Pi Roam puts these BESIDE its data
-#                             directory, so keeping pi/ nested inside the volume is what
-#                             keeps the keys in the volume too (never outside it).
+#                             directory, so keeping pi/ nested inside /data is what
+#                             keeps the keys in that folder too (never outside it).
 #   home/                     $HOME: ~/.config/pi/AGENTS.md etc., and the default folder
 #                             a session works in
 #   runtime/                  XDG_RUNTIME_DIR (short local-socket links)
-# A fresh named volume inherits this ownership, so no host-side mkdir/chown is needed.
+# A bind mount does not inherit this: the host folder mounted at /data
+# must already exist owned by node (uid 1000) or Pi Roam cannot write —
+# the one host-side mkdir/chown, documented in README.md.
 #
 # Pi Roam 1.11.0 listens on 127.0.0.1 inside the container (no --host option in
 # this release). That is why Caddy shares this container's network namespace

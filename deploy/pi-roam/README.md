@@ -11,8 +11,9 @@ and there is no Caddy. See "Using Nginx Proxy Manager instead" below;
 everything else in this guide (first sign-in ladder, backups, warnings)
 applies the same. Everything
 Pi Roam saves — including the keys that decrypt its secrets — lives in one
-private Docker volume the stack creates for you. There is nothing to install,
-create or `chmod` on the host; Docker does it all on first start.
+host folder **you** choose (`PI_ROAM_HOST_DIR`, below), bind-mounted into
+the container. You create that folder once; Pi Roam creates everything
+inside it on first start.
 
 One wrinkle, in plain terms: this Pi Roam release (1.11.0) only ever listens
 on its own machine's loopback address, and it refuses a web address until that
@@ -32,10 +33,11 @@ make that workable, both automatically:
 Skip Caddy entirely with the bundled variant file `compose.npm.yaml`. Your
 NPM keeps doing HTTPS; Pi Roam gets one small TCP forwarder so NPM can reach
 it (Pi Roam itself still only listens on its own loopback, and the same
-forwarder serves the localhost first-sign-in ladder). Your data volume has
-the same name as in the Caddy variant, so if you ever switch files, your Pi
-Roam data carries over — but stop one variant before starting the other, and
-never run both at once: stop the old one with its own file first
+forwarder serves the localhost first-sign-in ladder). Your Pi Roam folder
+is the same `PI_ROAM_HOST_DIR/pi-roam` in both variants, so if you ever
+switch files, your Pi Roam data carries over — but stop one variant before
+starting the other, and never run both at once: stop the old one with its
+own file first
 (`docker compose -f compose.yaml down` or `-f compose.npm.yaml down`) and
 check `ps -a` shows no orphaned sidecar before starting the other.
 
@@ -60,7 +62,16 @@ check `ps -a` shows no orphaned sidecar before starting the other.
    `docker network ls` to find its name and set `NPM_NETWORK` to it — but
    the warning above applies. In Dockhand, "Deploy from Git" with compose
    path `deploy/pi-roam/compose.npm.yaml` works exactly like the Caddy
-   one; no domain variable is needed for this variant.)
+   one; no domain variable is needed for this variant.) You do need
+   `PI_ROAM_HOST_DIR` set too (same env place). And before starting,
+   create its folder on the host — Dockhand's panel only sets the
+   variable, it cannot create or `chown` host folders:
+
+   ```sh
+   sudo mkdir -p /srv/pi-roam/pi-roam   # your PI_ROAM_HOST_DIR + /pi-roam
+   sudo chown -R 1000:1000 /srv/pi-roam/pi-roam
+   sudo chmod 0700 /srv/pi-roam/pi-roam
+   ```
 2. **Start it:** `docker compose -f compose.npm.yaml up -d --build`
 3. **Add a Proxy Host in NPM:** your domain (DNS pointing at this server, as
    usual), scheme `http`, Forward Hostname/IP `pi-roam`, Forward Port
@@ -98,10 +109,39 @@ section above instead — your DNS, SSL and ports 80/443 are NPM's job.)*
    (Some home connections and ISPs block these ports or hide you behind
    CGNAT; then Let's Encrypt cannot verify the domain and HTTPS will not
    start — that is a connection problem, not a Pi Roam one.)
-3. **Put the address in `.env`** (in this folder; copy `.env.example` to
+3. **Choose the host folder for the stack's files.** Everything lives
+   under one absolute host path you pick, `PI_ROAM_HOST_DIR` (required in
+   both variants — compose refuses to start without it). Create its
+   `pi-roam` subfolder once, owned by the user Pi Roam runs as (uid 1000),
+   so Pi Roam can write inside it:
+
+   ```sh
+   sudo mkdir -p /srv/pi-roam/pi-roam
+   sudo chown -R 1000:1000 /srv/pi-roam/pi-roam
+   sudo chmod 0700 /srv/pi-roam/pi-roam
+   ```
+
+   (Use your own absolute path instead of `/srv/pi-roam` — it must begin
+   with `/`; a relative path would put the files inside this checkout.
+   Pick a dedicated folder nothing else uses or syncs: `pi-roam/`,
+   `caddy-data/` and `caddy-config/` will live inside it, and changing
+   `PI_ROAM_HOST_DIR` later does not move existing files. Parent folders
+   need execute permission for uid 1000 too — a private home folder owned
+   by another user still blocks it; check with
+   `namei -l /srv/pi-roam/pi-roam`.) In the Caddy
+   variant, Docker creates `caddy-data/` and `caddy-config/` beside it on
+   first start — Caddy runs as root in its container, so no `chown` is
+   needed for those. If the `pi-roam` folder is owned by someone else, Pi
+   Roam cannot write and its container keeps restarting.
+4. **Put the addresses in `.env`** (in this folder; copy `.env.example` to
    `.env` if you don't have one — your `.env` stays local and is not
-   committed): uncomment `PI_ROAM_DOMAIN=` and set your address. The stack
-   refuses to start while it is missing.
+   committed): uncomment `PI_ROAM_DOMAIN=` and set your address, and set
+   `PI_ROAM_HOST_DIR=` to the folder from step 3 (if you already have a
+   `.env` from an earlier version of this stack, just add that line). In
+   Dockhand, set both in the stack's environment panel instead of a
+   `.env` file — but the folder creation in step 3 still belongs on the
+   host terminal; Dockhand cannot create or `chown` host folders for you.
+   The stack refuses to start while either is missing.
 
 ## Start it
 
@@ -140,7 +180,7 @@ That one command builds the Pi Roam image (pinned Node 26.15.1 + Pi Roam
    added there.
 4. From now on, just use `https://your-domain`. Add your model providers in
    the UI as usual. No API keys go in any file here — Pi Roam keeps them
-   encrypted in its volume.
+   encrypted in its host folder.
 
 The ladder stays afterwards as a loopback-only way in from the machine itself
 (useful if the domain or certificate ever breaks). It never leaves the
@@ -158,7 +198,7 @@ its forwarder and strands it.)*
 | Status | `docker compose ps` / `docker compose exec pi-roam pi-roam status --dir /data/pi` |
 | Logs | `docker compose logs -f pi-roam` (also has the owner link — keep private) |
 | Restart | `docker compose restart` — **always both containers, never pi-roam alone** (see warning below) |
-| Stop | `docker compose down` (data stays in the volumes) |
+| Stop | `docker compose down` (your files stay in `PI_ROAM_HOST_DIR`) |
 | Update | Set `PI_ROAM_VERSION=` in `.env` to the new exact release, back up first (below), then `docker compose up -d --build` |
 | Roll back | Set `PI_ROAM_VERSION=` back to the previous release and rebuild. Check the release notes first: a newer Pi may have written data an older one cannot read — restore from backup if so. |
 
@@ -175,35 +215,61 @@ its forwarder and strands it.)*
 
 ## Backups — read this part
 
-Back up the **`pi_roam_data`** volume (Docker UI → Volumes → Download, or your
-usual volume-backup tooling), including the hidden `.pi.secrets-key-…`
-folders beside `pi/` inside it. Those keys decrypt every secret Pi Roam has
-saved; a backup without them cannot restore your sign-ins. The volume is
+Back up the **`pi-roam` folder inside `PI_ROAM_HOST_DIR`** (your usual
+folder-backup tooling), including the hidden `.pi.secrets-key-…` folders
+beside `pi/` inside it. Those keys decrypt every secret Pi Roam has
+saved; a backup without them cannot restore your sign-ins. The folder is
 self-contained, so one backup really is the whole Pi.
 
 Stop the stack while backing up so files are copied between writes:
 `docker compose down`, back up, `docker compose up -d`.
 
+To restore, do the reverse: with the stack stopped, copy the backup back
+into place as root, `sudo chown -R 1000:1000 $PI_ROAM_HOST_DIR/pi-roam`
+(your real path), check the hidden `.pi.secrets-key-…` folders are beside
+`pi/`, then start.
+
 Your backups contain your sign-ins and secrets — encrypt them.
 
-Never delete the `.pi.secrets-key-…` folders from the volume. Discarding the
-whole volume on purpose is the only clean reset, and it loses everything.
+Never delete the `.pi.secrets-key-…` folders from the folder. Deleting
+the whole `pi-roam` folder on purpose is the only clean reset, and it
+loses everything.
 
-In the Caddy variant, also back up (or accept re-issuing) the Caddy volumes `pi_roam_caddy_data` /
-`pi_roam_caddy_config`: they hold the certificate authority account and your
+In the Caddy variant, also back up (or accept re-issuing) the `caddy-data/`
+and `caddy-config/` folders beside `pi-roam/`: they hold the certificate
+authority account and your
 certificates. Losing them only means Caddy fetches a fresh certificate —
 backing them up too avoids Let's Encrypt's duplicate-certificate limits if
 restores happen often.
 
-In the Nginx Proxy Manager variant there are no Caddy volumes; your
-certificates live in NPM's own volumes — back those up with NPM, as usual.
+In the Nginx Proxy Manager variant there are no Caddy folders; your
+certificates live in NPM's own storage — back those up with NPM, as usual.
 
-## What's in the volume (`pi_roam_data` mounted at `/data`)
+Coming from the old Docker-managed volume? Stop the stack, set the folder
+in your shell too (the `.env`/Dockhand value does not reach your shell),
+then copy **including hidden folders** — a plain `cp -r …/*` would miss
+the vault keys beside `pi/`:
+
+```sh
+PI_ROAM_HOST_DIR=/srv/pi-roam   # your actual value
+sudo mkdir -p "$PI_ROAM_HOST_DIR/pi-roam"
+sudo cp -a "$(docker volume inspect -f '{{.Mountpoint}}' pi_roam_data)/." "$PI_ROAM_HOST_DIR/pi-roam/"
+sudo chown -R 1000:1000 "$PI_ROAM_HOST_DIR/pi-roam"
+ls -a "$PI_ROAM_HOST_DIR/pi-roam"   # verify .pi.secrets-key-… sits beside pi/
+```
+
+Only when the keys are there: start the stack, check your sign-ins, then
+remove the old volume (`docker volume rm pi_roam_data`). Same trick,
+optionally, for Caddy: copy `pi_roam_caddy_data` → `caddy-data/` and
+`pi_roam_caddy_config` → `caddy-config/` (no `chown` — Caddy runs as
+root); skip it and Caddy simply fetches a fresh certificate.
+
+## What's in the folder (`$PI_ROAM_HOST_DIR/pi-roam` mounted at `/data`)
 
 | Path | What |
 | --- | --- |
 | `pi/` | Pi Roam itself (`--dir`): `pi.json`, your plugins, stores, logs, cache |
-| `.pi.secrets-key-…/` | Vault keys, deliberately beside `pi/` so they stay in the volume |
+| `.pi.secrets-key-…/` | Vault keys, deliberately beside `pi/` so they stay in the folder |
 | `home/` | The agents' home folder — where sessions work by default on this machine |
 | `runtime/` | Short local-socket links Pi Roam needs |
 
@@ -229,7 +295,7 @@ certificates live in NPM's own volumes — back those up with NPM, as usual.
   host commands or a weakened bind address.
 - Pi Roam runs as a non-root user, read-only root filesystem, no Linux
   capabilities, no new privileges. It can still write where it must: the
-  volume and a bounded scratch `/tmp`. Caddy runs as its image's default
+  host folder you chose (bind-mounted) and a bounded scratch `/tmp`. Caddy runs as its image's default
   user (root in-container) with all capabilities dropped except binding
   80/443 — and its admin API is switched off, so tools inside the stack
   cannot reprogram it.
@@ -265,6 +331,21 @@ certificates live in NPM's own volumes — back those up with NPM, as usual.
 - **`Set PI_ROAM_DOMAIN in .env first`** — compose stops until the variable
   has a value in `.env`. (Caddy variant only — the Nginx Proxy Manager
   variant needs no domain here.)
+- **`Set PI_ROAM_HOST_DIR ...`** — compose stops until it is set to an
+  absolute host folder (step 3 under Before the first start). It must
+  begin with `/`: run `docker compose config` and check the resolved
+  `source:` is your absolute path ending in `/pi-roam`.
+- **Pi Roam container keeps restarting / permission denied in its logs** —
+  the `pi-roam` folder must exist, be owned by uid 1000, and be traversable
+  by it. Fix: stop the stack, run `sudo mkdir -p <your PI_ROAM_HOST_DIR>/pi-roam && sudo chown -R 1000:1000 <your PI_ROAM_HOST_DIR>/pi-roam && sudo chmod 0700 <your PI_ROAM_HOST_DIR>/pi-roam`,
+  check parents with `namei -l <your PI_ROAM_HOST_DIR>/pi-roam`, then start
+  again. (If the folder was missing at first start, Docker may have
+  created it as root — this is that case.)
+- **SELinux host (Fedora/RHEL) denies access to the folder** — the bind
+  mounts carry no SELinux label. Append `:Z` to each host path in the
+  `volumes:` of whichever compose file you use (e.g.
+  `"/srv/pi-roam/pi-roam:/data:Z"` — your real path), and note host-side
+  backup tools may then need root to read the files.
 - **Certificate never appears / site unreachable (Caddy variant)** — check DNS points at this
   server and ports 80/443 arrive (see step 2 above); Caddy's logs say why.
   Until the certificate exists, use the ladder locally.
@@ -290,7 +371,7 @@ certificates live in NPM's own volumes — back those up with NPM, as usual.
 - **Live updates broken through NPM** — turn on **Websockets Support** on the
   NPM proxy host for this domain.
 - **Container keeps restarting** — `docker compose logs pi-roam`: a config
-  problem in `pi/pi.json` inside the volume stops the start and says why.
+  problem in `pi/pi.json` inside its folder stops the start and says why.
 - **Port 8799 is already used on this machine** — set `PI_ROAM_PORT=` in
   `.env` to a free number (any except 80 and 443, which belong to the
   proxy, and 8797, the forwarder/ladder port inside the container);
@@ -301,9 +382,9 @@ certificates live in NPM's own volumes — back those up with NPM, as usual.
 
 | File | Purpose |
 | --- | --- |
-| `compose.yaml` | Default stack: Pi Roam + Caddy in its network space, volumes, hardening, health checks |
-| `compose.npm.yaml` | Nginx Proxy Manager variant: Pi Roam + TCP forwarder on NPM's network — no Caddy, no 80/443 |
+| `compose.yaml` | Default stack: Pi Roam + Caddy in its network space, bind mounts under `PI_ROAM_HOST_DIR`, hardening, health checks |
+| `compose.npm.yaml` | Nginx Proxy Manager variant: Pi Roam + TCP forwarder on NPM's network — no Caddy, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
 | `Dockerfile` | Pi Roam image (pinned Node + pinned Pi Roam + runtime tools) |
 | `entrypoint.sh` | First-start folder/seed creation; starts `pi-roam server` in the foreground on loopback |
 | `Caddyfile` | Your domain → HTTPS → Pi Roam, plus the localhost ladder |
-| `.env.example` | Template: copy to `.env`; Caddy variant needs your domain, NPM variant may need `NPM_NETWORK`, plus optional version/port/time-zone |
+| `.env.example` | Template: copy to `.env`; both variants need `PI_ROAM_HOST_DIR`, Caddy variant also needs your domain, NPM variant may need `NPM_NETWORK`, plus optional version/port/time-zone |

@@ -34,10 +34,12 @@
 # dedicated network the only other member is NPM itself. If NPM's network
 # has a different name, set NPM_NETWORK in .env.
 #
-# Same project and volume name as the Caddy variant on purpose: stop one
-# variant before starting the other and your Pi Roam data carries over.
-# Never run both at once. This variant needs no PI_ROAM_DOMAIN: the domain
-# lives in NPM's UI and, later, in Pi Roam's Settings → Public address.
+# Same project name and same PI_ROAM_HOST_DIR/pi-roam folder as the Caddy
+# variant on purpose: stop one variant before starting the other and your
+# Pi Roam data carries over. Never run both at once. This variant needs no
+# PI_ROAM_DOMAIN: the domain lives in NPM's UI and, later, in Pi Roam's
+# Settings → Public address. (PI_ROAM_HOST_DIR is still required: it is
+# where the bind-mounted data folder lives — see README.)
 name: pi-roam
 
 services:
@@ -64,9 +66,12 @@ services:
       # itself listens on 8797, which must differ from Pi Roam's port.
       - "127.0.0.1:${PI_ROAM_PORT:-8799}:8797/tcp"
     volumes:
-      # All Pi Roam data, vault keys included (see Dockerfile). Named volume:
-      # created with the right ownership on first start, no host folders needed.
-      - pi_roam_data:/data
+      # All Pi Roam data, vault keys included (see Dockerfile), in a host
+      # folder YOU choose with PI_ROAM_HOST_DIR (required, absolute path;
+      # create the pi-roam subfolder owned by uid 1000 first — see README).
+      # Bind mount, not a Docker-managed volume: the files live exactly
+      # where you put them, visible and backed up like any other folder.
+      - "${PI_ROAM_HOST_DIR:?Set PI_ROAM_HOST_DIR to an absolute host folder for Pi Roam's files — see README.md}/pi-roam:/data"
     tmpfs:
       # Writable scratch for session tools; the root filesystem stays read-only.
       # Bounded so a runaway session cannot fill memory with one huge temp file.
@@ -144,11 +149,9 @@ services:
         max-size: "10m"
         max-file: "3"
 
-# Explicit name so backups and Docker UIs show a stable name regardless of
-# the checkout folder's project prefix. Same volume as the Caddy variant.
-volumes:
-  pi_roam_data:
-    name: pi_roam_data
+# No top-level volumes: all state lives in the bind mount under
+# PI_ROAM_HOST_DIR (see pi-roam above), in a folder you chose. Same
+# folder as the Caddy variant, so data carries over between variants.
 
 networks:
   npm:

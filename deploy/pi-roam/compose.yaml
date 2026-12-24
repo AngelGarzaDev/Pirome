@@ -9,7 +9,8 @@
 # the localhost ladder — anyone who could dial Pi Roam directly would skip
 # the proxy's admission rules, so the stack gives them no way to.
 #
-# Before the first start: set PI_ROAM_DOMAIN in .env (see README.md).
+# Before the first start: set PI_ROAM_DOMAIN and PI_ROAM_HOST_DIR in .env
+# (see README.md).
 name: pi-roam
 
 services:
@@ -40,9 +41,12 @@ services:
       # itself listens on 8797, which must differ from Pi Roam's port.
       - "127.0.0.1:${PI_ROAM_PORT:-8799}:8797/tcp"
     volumes:
-      # All Pi Roam data, vault keys included (see Dockerfile). Named volume:
-      # created with the right ownership on first start, no host folders needed.
-      - pi_roam_data:/data
+      # All Pi Roam data, vault keys included (see Dockerfile), in a host
+      # folder YOU choose with PI_ROAM_HOST_DIR (required, absolute path;
+      # create the pi-roam subfolder owned by uid 1000 first — see README).
+      # Bind mount, not a Docker-managed volume: the files live exactly
+      # where you put them, visible and backed up like any other folder.
+      - "${PI_ROAM_HOST_DIR:?Set PI_ROAM_HOST_DIR to an absolute host folder for Pi Roam's files — see README.md}/pi-roam:/data"
     tmpfs:
       # Writable scratch for session tools; the root filesystem stays read-only.
       # Bounded so a runaway session cannot fill memory with one huge temp file.
@@ -91,8 +95,8 @@ services:
       PI_ROAM_PORT: ${PI_ROAM_PORT:-8799}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+      - "${PI_ROAM_HOST_DIR:?Set PI_ROAM_HOST_DIR to an absolute host folder for Pi Roam's files — see README.md}/caddy-data:/data"
+      - "${PI_ROAM_HOST_DIR:?Set PI_ROAM_HOST_DIR to an absolute host folder for Pi Roam's files — see README.md}/caddy-config:/config"
     tmpfs:
       - /tmp:size=256m
     read_only: true
@@ -115,15 +119,8 @@ services:
         max-size: "10m"
         max-file: "3"
 
-# Explicit names so backups and Docker UIs show stable names regardless of
-# the checkout folder's project prefix.
-volumes:
-  pi_roam_data:
-    name: pi_roam_data
-  caddy_data:
-    name: pi_roam_caddy_data
-  caddy_config:
-    name: pi_roam_caddy_config
+# No top-level volumes: all state lives in bind mounts under
+# PI_ROAM_HOST_DIR (see the services above), in folders you chose.
 
 networks:
   # The shared namespace sits on this bridge (egress for ACME, model
