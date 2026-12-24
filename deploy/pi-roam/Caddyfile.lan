@@ -44,10 +44,16 @@
 		# Pi builds the page's CSP stamp from the loopback origin it
 		# sees through this proxy. Your browser can't match that
 		# address, so it refuses the app's own scripts (black page).
-		# Rewrite just the loopback host:port in the stamp to the
-		# browser-facing host:port — the published host port is
-		# always PI_ROAM_PORT (see compose.npm.yaml). The nonce
-		# and the rest of the policy are untouched.
+		# Rewrite the loopback sources in the stamp to the
+		# browser-facing host in both forms it is reached:
+		# directly as http://<host>:<PI_ROAM_PORT> on the LAN, and
+		# through Nginx Proxy Manager as https://<domain> (which
+		# arrives here as plain http carrying the domain as Host).
+		# Same host only; the nonce and the rest of the policy
+		# are untouched. The published host port is always
+		# PI_ROAM_PORT (see compose.npm.yaml).
+		header_down Content-Security-Policy "http://127\.0\.0\.1:\d+" "http://{http.request.host}:{$PI_ROAM_PORT:8799} https://{http.request.host} http://{http.request.host}"
+		header_down Content-Security-Policy "ws://127\.0\.0\.1:\d+" "ws://{http.request.host}:{$PI_ROAM_PORT:8799} wss://{http.request.host} ws://{http.request.host}"
 		header_down Content-Security-Policy "127\.0\.0\.1:\d+" "{http.request.host}:{$PI_ROAM_PORT:8799}"
 	}
 
