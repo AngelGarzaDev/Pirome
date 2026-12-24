@@ -39,6 +39,7 @@ How to read this plan:
   with "chord": { "plugins": ["plugins/*"] }; npm run verify (check +
   test + test:page) and npm run format exist; a dev Pi (own --dir outside
   this repo, port 18787+) loads the empty plugin set.
+- **Status:** scaffold files in place and checked as far as this sandbox allows: biome passes, the per-plugin check script passes (vacuous with zero plugins), test/test:page exit 0 with 0 tests, and a TypeScript 5 stand-in type-check passes. Sandbox-blocked (verify on a normal machine): the pinned native tsc and a dev Pi boot fail here for sandbox-only reasons (no /proc/self/exe; sandbox-owned /etc/pi) — the dev Pi boot is still to be confirmed on a normal machine.
 
 ## Features Roam already has (build nothing)
 
