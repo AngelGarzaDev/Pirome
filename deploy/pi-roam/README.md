@@ -379,6 +379,12 @@ root); skip it and Caddy simply fetches a fresh certificate.
 - **Site dead, both containers "running"** — Caddy/the forwarder was
   stranded by a pi-roam-only restart (see the warning under Day to day):
   `docker compose restart` (both, with the variant's own `-f` file).
+- **Forwarder container is stopped/never started (NPM variant)** — starting
+  `pi-roam` alone (e.g. its Start/Restart button in Dockhand's Containers
+  list) does not start the forwarder, and its `unless-stopped` restart
+  policy only revives a container that was running. Use the stack's
+  Deploy/Up instead, which starts both in dependency order. If the
+  forwarder shows Exited after a stack deploy, its log's first lines say why.
 - **Pi Roam healthy but NPM says 502 (NPM variant)** — first check NPM is
   actually attached to the `pi-roam` network (`docker network inspect pi-roam`,
   or your `NPM_NETWORK` name) — re-attach per step 2 if NPM was recreated.
