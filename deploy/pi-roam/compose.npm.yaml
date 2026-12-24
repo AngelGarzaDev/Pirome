@@ -23,16 +23,18 @@
 # loopback Host — which is why the joined network should be dedicated
 # (above) and trusted.
 #
-# External network: Pi Roam joins a Docker network that NPM is also on, so
-# NPM can resolve the name pi-roam. The network must already exist.
-# RECOMMENDED: a dedicated network holding only NPM and Pi Roam (created
-# once, see README) — NOT NPM's shared network with every other proxied
-# app behind it. Why: the forwarder answers on this network, and any
-# container that can dial pi-roam:8797 can forge a loopback Host header
-# and get Pi Roam's local admission (bypassing NPM's TLS and the
-# allowed-hosts list; sign-in/link tokens are still required). On a
-# dedicated network the only other member is NPM itself. If NPM's network
-# has a different name, set NPM_NETWORK in .env.
+# Network: Pi Roam and NPM meet on a Docker network this file creates
+# itself (default name: pi-roam; override the name with NPM_NETWORK).
+# NPM is a separate stack, so after the first start attach its container
+# to that network (see README) — then NPM can resolve the name pi-roam.
+# RECOMMENDED: keep it dedicated to only NPM and Pi Roam — NOT NPM's
+# shared network with every other proxied app behind it. Why: the
+# forwarder answers on this network, and any container that can dial
+# pi-roam:8797 can forge a loopback Host header and get Pi Roam's local
+# admission (bypassing NPM's TLS and the allowed-hosts list; sign-in/link
+# tokens are still required). On a dedicated network the only other
+# member is NPM itself. (Deliberately using an existing network such as
+# NPM's shared one is an advanced local edit — see README.)
 #
 # Same project name and same PI_ROAM_HOST_DIR/pi-roam folder as the Caddy
 # variant on purpose: stop one variant before starting the other and your
@@ -102,7 +104,7 @@ services:
         max-size: "10m"
         max-file: "3"
     networks:
-      - npm
+      - pi
 
   forwarder:
     # Pinned by version and digest (update both together). socat is only a
@@ -154,13 +156,13 @@ services:
 # folder as the Caddy variant, so data carries over between variants.
 
 networks:
-  npm:
-    # A network NPM is on, which must already exist. Pi Roam joins it so
-    # NPM can forward to pi-roam:8797. Prefer a DEDICATED network holding
-    # only NPM + Pi Roam (see README): anyone who can dial the forwarder
-    # on this network can forge loopback local admission (sign-in/link
-    # tokens still required). The default below is pi-roam-npm, the
-    # dedicated network from the README; set NPM_NETWORK in .env only to
-    # use a different network (e.g. NPM's shared one, deliberately).
-    external: true
-    name: ${NPM_NETWORK:-pi-roam-npm}
+  pi:
+    # Created by Compose on first start (default name: pi-roam). If a
+    # network with that name already exists but was not created by this
+    # stack, Compose refuses it — pick a fresh name with NPM_NETWORK or
+    # remove the old network first (README). Pi Roam joins it so NPM can
+    # forward to pi-roam:8797 once NPM's container is attached (README
+    # step 2). Prefer a DEDICATED network holding only NPM + Pi Roam:
+    # anyone who can dial the forwarder on this network can forge loopback
+    # local admission (sign-in/link tokens still required).
+    name: ${NPM_NETWORK:-pi-roam}

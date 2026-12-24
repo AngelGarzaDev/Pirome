@@ -47,22 +47,25 @@ check `ps -a` shows no orphaned sidecar before starting the other.
    (`nginx-proxy-manager_default`, where every proxied app normally lives):
    anyone who can dial `pi-roam:8797` there can fake a local request and
    bypass NPM's TLS and Pi Roam's domain list (sign-in is still required,
-   but why open the door?). Instead, create a small dedicated network and
-   attach NPM to it:
-
-   ```sh
-   docker network create pi-roam-npm
-   docker network connect pi-roam-npm <your NPM container name>
-   ```
-
-   Then set `NPM_NETWORK=pi-roam-npm` in `.env` (or in Dockhand's env
-   editor). Find your NPM container's name in your Docker UI, or attach it
-   in Dockhand's Networks settings. The network must exist before this
-   stack starts. (Choosing NPM's shared network anyway is possible — use
-   `docker network ls` to find its name and set `NPM_NETWORK` to it — but
-   the warning above applies. In Dockhand, "Deploy from Git" with compose
-   path `deploy/pi-roam/compose.npm.yaml` works exactly like the Caddy
-   one; no domain variable is needed for this variant.) You do need
+   but why open the door?). Instead, this stack's compose file creates a
+   small dedicated network itself on first start (default name:
+   `pi-roam`); you may pick a different name with `NPM_NETWORK` in
+   `.env`/Dockhand's env editor. You attach NPM to it right after the
+   first start (step 2). Find your NPM container's name in your Docker
+   UI, or attach it in Dockhand's Networks settings. (In Dockhand,
+   "Deploy from Git" with compose path `deploy/pi-roam/compose.npm.yaml`
+   works exactly like the Caddy one; no domain variable is needed for
+   this variant.)
+   (Already created a `pi-roam-npm` network by hand from an earlier
+   version of this guide, and set `NPM_NETWORK=pi-roam-npm`? Before the
+   next start, remove that setting — leave `NPM_NETWORK` unset so this
+   stack creates its own `pi-roam` network, attach NPM to `pi-roam`
+   (step 2), and disconnect/remove the old `pi-roam-npm` afterwards.
+   Keeping the old setting makes Compose refuse the hand-created
+   network. Advanced only: to deliberately use an existing network such
+   as NPM's shared one, add `external: true` under `networks: pi:` in
+   your local copy of `compose.npm.yaml` and set `NPM_NETWORK` to that
+   network's name — the warning above applies.) You do need
    `PI_ROAM_HOST_DIR` set too (same env place). And before starting,
    create its folder on the host — Dockhand's panel only sets the
    variable, it cannot create or `chown` host folders:
@@ -72,7 +75,23 @@ check `ps -a` shows no orphaned sidecar before starting the other.
    sudo chown -R 1000:1000 /srv/pi-roam/pi-roam
    sudo chmod 0700 /srv/pi-roam/pi-roam
    ```
-2. **Start it:** `docker compose -f compose.npm.yaml up -d --build`
+2. **Start it, then attach NPM:** `docker compose -f compose.npm.yaml up -d --build`
+   — this creates the `pi-roam` network (or your `NPM_NETWORK` name).
+   Then attach NPM to it:
+
+   ```sh
+   docker network connect pi-roam <your NPM container name>   # or your NPM_NETWORK name
+   ```
+
+   (Skip only if NPM is already on that network; in Dockhand you can attach
+   it in the NPM container's Networks settings instead. Re-attach any time
+   NPM's container is recreated — the attachment does not survive that.)
+   Until NPM is attached, requests through NPM show **502** — expected.
+   After that, NPM can resolve `pi-roam`. Later, `docker compose down`
+   leaves the network in place while NPM is attached (a "Resource is
+   still in use" warning is expected, not an error) — disconnect NPM
+   first if you want the empty network removed too; leaving it is
+   harmless and reused next time.
 3. **Add a Proxy Host in NPM:** your domain (DNS pointing at this server, as
    usual), scheme `http`, Forward Hostname/IP `pi-roam`, Forward Port
    `8797`. On the SSL tab choose/request your certificate and turn on
@@ -305,10 +324,11 @@ root); skip it and Caddy simply fetches a fresh certificate.
   System packages inside the image are the one unpinned layer.
 - In the Caddy variant the compose network is stack-private by design
   (the ladder also answers inside it) — never join other services to it.
-  In the Nginx Proxy Manager variant Pi Roam joins NPM's network on
-  purpose, so NPM can reach the forwarder. Keep it dedicated (NPM +
-  Pi Roam only) if you can: as explained above, dialing it can forge
-  local admission, sign-in tokens notwithstanding.
+  In the Nginx Proxy Manager variant Pi Roam and NPM meet on a
+  dedicated `pi-roam` network created by this stack, so NPM can reach
+  the forwarder. Keep it dedicated (NPM + Pi Roam only): as explained
+  above, dialing it can forge local admission, sign-in tokens
+  notwithstanding.
 - Container logs rotate (10 MB × 3) so they cannot fill the disk. The Caddy
   variant keeps no access log, because request paths can carry one-time
   links. In the NPM variant, NPM's own access log can record the same
@@ -346,6 +366,10 @@ root); skip it and Caddy simply fetches a fresh certificate.
   `volumes:` of whichever compose file you use (e.g.
   `"/srv/pi-roam/pi-roam:/data:Z"` — your real path), and note host-side
   backup tools may then need root to read the files.
+- **Network `pi-roam` exists but was not created for project `pi-roam`**
+  — Compose refuses a same-named network it did not create. Remove or
+  rename that unused network, or set `NPM_NETWORK` to a fresh name (and
+  attach NPM to that name, step 2).
 - **Certificate never appears / site unreachable (Caddy variant)** — check DNS points at this
   server and ports 80/443 arrive (see step 2 above); Caddy's logs say why.
   Until the certificate exists, use the ladder locally.
@@ -355,16 +379,19 @@ root); skip it and Caddy simply fetches a fresh certificate.
 - **Site dead, both containers "running"** — Caddy/the forwarder was
   stranded by a pi-roam-only restart (see the warning under Day to day):
   `docker compose restart` (both, with the variant's own `-f` file).
-- **Pi Roam healthy but NPM says 502 (NPM variant)** — suspect the
-  forwarder, not Pi Roam: restart both together and confirm NPM forwards
-  to `pi-roam:8797` over the same dedicated network (`NPM_NETWORK`). On
+- **Pi Roam healthy but NPM says 502 (NPM variant)** — first check NPM is
+  actually attached to the `pi-roam` network (`docker network inspect pi-roam`,
+  or your `NPM_NETWORK` name) — re-attach per step 2 if NPM was recreated.
+  Then suspect the forwarder, not Pi Roam: restart both together and
+  confirm NPM forwards to `pi-roam:8797` over that network. On
   IPv6-enabled Docker networks NPM may also resolve `pi-roam` to an IPv6
   address the IPv4-only forwarder does not answer — if 502 persists after
   a both-restart, check that resolution.
 - **NPM shows 502 Bad Gateway** — Pi Roam is not reachable through the
-  forwarder: check both containers are running (restart both together, see
+  forwarder (or NPM is not attached to its network — see the bullet above):
+  check both containers are running (restart both together, see
   the warning under Day to day), that NPM forwards to host `pi-roam` port
-  `8797`, and that both sit on the same NPM network (`NPM_NETWORK` correct).
+  `8797`, and that both sit on the same network (default `pi-roam`).
 - **Domain through NPM still refused (403) after adding it** — the address in
   Settings → Public address must match exactly the domain name NPM receives
   (same spelling, no port number on the end).
@@ -383,8 +410,8 @@ root); skip it and Caddy simply fetches a fresh certificate.
 | File | Purpose |
 | --- | --- |
 | `compose.yaml` | Default stack: Pi Roam + Caddy in its network space, bind mounts under `PI_ROAM_HOST_DIR`, hardening, health checks |
-| `compose.npm.yaml` | Nginx Proxy Manager variant: Pi Roam + TCP forwarder on NPM's network — no Caddy, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
+| `compose.npm.yaml` | Nginx Proxy Manager variant: Pi Roam + TCP forwarder on the dedicated `pi-roam` network — no Caddy, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
 | `Dockerfile` | Pi Roam image (pinned Node + pinned Pi Roam + runtime tools) |
 | `entrypoint.sh` | First-start folder/seed creation; starts `pi-roam server` in the foreground on loopback |
 | `Caddyfile` | Your domain → HTTPS → Pi Roam, plus the localhost ladder |
-| `.env.example` | Template: copy to `.env`; both variants need `PI_ROAM_HOST_DIR`, Caddy variant also needs your domain, NPM variant may need `NPM_NETWORK`, plus optional version/port/time-zone |
+| `.env.example` | Template: copy to `.env`; both variants need `PI_ROAM_HOST_DIR`, Caddy variant also needs your domain, NPM variant: `NPM_NETWORK` only to override the network name, plus optional version/port/time-zone |
