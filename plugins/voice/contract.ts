@@ -1,0 +1,41 @@
+import { method, obj, str } from "@earendil-works/pi-roam/v1";
+import { messages } from "./messages.ts";
+import { voicePlugin } from "./plugin.ts";
+
+// The settings shape. The key is stored only as an environment reference
+// (for example "$MY_SPEECH_KEY"); the secret itself never lives here.
+export const SpeechSettings = obj({
+	sttUrl: str(),
+	sttModel: str(),
+	ttsUrl: str(),
+	ttsModel: str(),
+	ttsVoice: str(),
+	apiKeyRef: str(),
+});
+
+// One configuration thing holds the service settings. Its state mirrors the
+// settings so the settings page reads them as fields, and the manage tick
+// (people only) carries the setter.
+export const SpeechKind = voicePlugin.thing("speech", {
+	version: 1,
+	seed: { name: "Speech", input: {} },
+	input: obj({}),
+	state: {
+		sttUrl: str(),
+		sttModel: str(),
+		ttsUrl: str(),
+		ttsModel: str(),
+		ttsVoice: str(),
+		apiKeyRef: str(),
+	},
+	methods: {
+		setSettings: method(SpeechSettings),
+	},
+	ticks: {
+		manage: {
+			label: messages.message("tickManage"),
+			for: "people",
+			gives: ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef", "setSettings"],
+		},
+	},
+});

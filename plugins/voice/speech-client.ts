@@ -1,0 +1,217 @@
+// Pure speech helpers: settings validation, secret references, request
+// builders, and text preparation. No Roam imports, so this file unit-tests
+// on its own. Nothing here logs or returns a resolved secret value to a
+// caller that displays it — request builders only place it in a header.
+
+export type SpeechSettingsValue = {
+	sttUrl: string;
+	sttModel: string;
+	ttsUrl: string;
+	ttsModel: string;
+	ttsVoice: string;
+	apiKeyRef: string;
+};
+
+export const DEFAULT_SETTINGS: SpeechSettingsValue = {
+	sttUrl: "",
+	sttModel: "whisper-1",
+	ttsUrl: "",
+	ttsModel: "tts-1",
+	ttsVoice: "alloy",
+	apiKeyRef: "",
+};
+
+function trimmed(value: string | undefined): string {
+	return (value ?? "").trim();
+}
+
+function checkUrl(url: string, label: string): void {
+	if (!url) return;
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new Error(label + " must start with http:// or https://");
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new Error(label + " must start with http:// or https://");
+	}
+}
+
+export function cleanSettings(input: SpeechSettingsValue): SpeechSettingsValue {
+	const sttUrl = trimmed(input.sttUrl);
+	const ttsUrl = trimmed(input.ttsUrl);
+	checkUrl(sttUrl, "Speech-to-text URL");
+	checkUrl(ttsUrl, "Text-to-speech URL");
+	const apiKeyRef = trimmed(input.apiKeyRef);
+	if (apiKeyRef && !/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyRef)) {
+		throw new Error("API key must be an environment reference like $MY_KEY — the key itself is never stored here.");
+	}
+	return {
+		sttUrl,
+		sttModel: trimmed(input.sttModel) || DEFAULT_SETTINGS.sttModel,
+		ttsUrl,
+		ttsModel: trimmed(input.ttsModel) || DEFAULT_SETTINGS.ttsModel,
+		ttsVoice: trimmed(input.ttsVoice) || DEFAULT_SETTINGS.ttsVoice,
+		apiKeyRef,
+	};
+}
+
+// Resolve an environment reference ("$MY_KEY") against a server-side env
+// map. Returns undefined for empty refs and for names that are not set.
+// The resolved value must only ever go into an Authorization header.
+export function resolveSecretRef(ref: string, env: Record<string, string | undefined>): string | undefined {
+	const name = ref.trim();
+	if (!/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return undefined;
+	const value = env[name.slice(1)];
+	return value ? value : undefined;
+}
+
+export function endpointFor(base: string, path: string): string {
+	const trimmedBase = base.trim().replace(/\/+$/, "");
+	return trimmedBase.endsWith(path) ? trimmedBase : trimmedBase + path;
+}
+
+function authHeaders(apiKey: string | undefined): Record<string, string> {
+	return apiKey ? { Authorization: "Bearer " + apiKey } : {};
+}
+
+export function buildSpeakRequest(
+	settings: SpeechSettingsValue,
+	text: string,
+	apiKey?: string,
+): { url: string; headers: Record<string, string>; body: string } {
+	return {
+		url: endpointFor(settings.ttsUrl, "/audio/speech"),
+		headers: { "Content-Type": "application/json", ...authHeaders(apiKey) },
+		body: JSON.stringify({
+			model: settings.ttsModel,
+			input: text,
+			voice: settings.ttsVoice || undefined,
+			response_format: "mp3",
+		}),
+	};
+}
+
+export function filenameFor(contentType: string): string {
+	const type = contentType.toLowerCase();
+	if (type.includes("mp4")) return "clip.mp4";
+	if (type.includes("ogg")) return "clip.ogg";
+	if (type.includes("wav")) return "clip.wav";
+	if (type.includes("mpeg") || type.includes("mp3")) return "clip.mp3";
+	return "clip.webm";
+}
+
+export function buildTranscribeRequest(
+	settings: SpeechSettingsValue,
+	audio: Uint8Array,
+	contentType: string,
+	apiKey?: string,
+): { url: string; headers: Record<string, string>; form: FormData } {
+	const form = new FormData();
+	form.append(
+		"file",
+		new Blob([new Uint8Array(audio)], { type: contentType || "audio/webm" }),
+		filenameFor(contentType),
+	);
+	form.append("model", settings.sttModel);
+	return {
+		url: endpointFor(settings.sttUrl, "/audio/transcriptions"),
+		headers: authHeaders(apiKey),
+		form,
+	};
+}
+
+const RECORDING_CANDIDATES = [
+	"audio/webm;codecs=opus",
+	"audio/webm",
+	"audio/mp4",
+	"audio/ogg;codecs=opus",
+	"audio/ogg",
+];
+
+export function pickRecordingMime(isSupported: (mime: string) => boolean): string {
+	for (const candidate of RECORDING_CANDIDATES) {
+		if (isSupported(candidate)) return candidate;
+	}
+	return "";
+}
+
+export function stripMarkdownForSpeech(markdown: string): string {
+	return markdown
+		.replace(/```[\s\S]*?```/g, " code ")
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/`([^`]*)`/g, "$1")
+		.replace(/^#{1,6}\s+/gm, "")
+		.replace(/^>\s?/gm, "")
+		.replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/gm, "")
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/__([^_]+)__/g, "$1")
+		.replace(/\*([^*]+)\*/g, "$1")
+		.replace(/\|/g, ", ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+export function chunkText(text: string, max = 800): string[] {
+	const clean = text.trim();
+	if (!clean) return [];
+	const sentences: string[] = [];
+	let start = 0;
+	for (let i = 0; i < clean.length; i++) {
+		const ch = clean[i];
+		if (ch !== "." && ch !== "!" && ch !== "?") continue;
+		if (
+			ch === "." &&
+			i > 0 &&
+			i + 1 < clean.length &&
+			clean[i - 1] >= "0" &&
+			clean[i - 1] <= "9" &&
+			clean[i + 1] >= "0" &&
+			clean[i + 1] <= "9"
+		) {
+			continue;
+		}
+		let end = i + 1;
+		while (end < clean.length && "\"'”’])".indexOf(clean[end]) >= 0) end++;
+		const sentence = clean.slice(start, end).trim();
+		if (sentence) sentences.push(sentence);
+		start = end;
+		while (start < clean.length && clean[start] === " ") start++;
+	}
+	const tail = clean.slice(start).trim();
+	if (tail) sentences.push(tail);
+	const chunks: string[] = [];
+	let current = "";
+	const pushCurrent = () => {
+		if (current) {
+			chunks.push(current);
+			current = "";
+		}
+	};
+	for (const raw of sentences) {
+		let sentence = raw.trim();
+		if (!sentence) continue;
+		while (sentence.length > max) {
+			pushCurrent();
+			let cut = sentence.lastIndexOf(" ", max);
+			if (cut <= 0) cut = max;
+			chunks.push(sentence.slice(0, cut).trim());
+			sentence = sentence.slice(cut).trim();
+		}
+		if (!sentence) continue;
+		if (current && current.length + 1 + sentence.length > max) {
+			pushCurrent();
+			current = sentence;
+		} else {
+			current = current ? current + " " + sentence : sentence;
+		}
+	}
+	pushCurrent();
+	return chunks;
+}
+
+export function speechChunks(markdown: string, max = 800): string[] {
+	return chunkText(stripMarkdownForSpeech(markdown), max);
+}
