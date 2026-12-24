@@ -2,16 +2,18 @@
 
 The default stack is two containers: **Caddy** is the front door (your
 domain, automatic HTTPS) and **Pi Roam** sits behind it on loopback. In
-the Nginx Proxy Manager variant there is no Caddy front door: NPM is
-the front door, a forwarder answers pi-roam:8797 on the joined network,
-and a LAN proxy is published on this machine's IPv4 interfaces by
+the Nginx Proxy Manager variant there is just **one container** — Pi
+Roam with its forwarder and LAN proxy embedded inside it: NPM is
+the front door, the embedded forwarder answers pi-roam:8797 on the joined network,
+and the embedded LAN proxy is published on this machine's IPv4 interfaces by
 default — that LAN address is plain, unencrypted `http://` (see the
 security warning there).
 
 If this machine already runs **Nginx Proxy Manager** with SSL (ports 80/443
 taken), use `compose.npm.yaml` instead — your proxy becomes the front door
 and there is no Caddy front door (a small Caddy process still runs
-inside as the LAN proxy). See "Using Nginx Proxy Manager instead" below;
+inside Pi Roam's own container as the LAN proxy, alongside a tiny TCP
+forwarder for NPM — one container in total). See "Using Nginx Proxy Manager instead" below;
 everything else in this guide (first sign-in ladder, backups, warnings)
 applies the same. Everything
 Pi Roam saves — including the keys that decrypt its secrets — lives in one
@@ -24,9 +26,9 @@ on its own machine's loopback address, and it refuses a web address until that
 address has been added inside Pi Roam itself. So the stack does two things to
 make that workable, both automatically:
 
-- Caddy — or, in the Nginx Proxy Manager variant, a tiny TCP forwarder —
-  runs **inside Pi Roam's own network space**, so it can reach Pi Roam over
-  loopback and pass your domain through untouched.
+- Caddy — or, in the Nginx Proxy Manager variant, a tiny TCP forwarder
+  embedded in Pi Roam's own container —
+  reaches Pi Roam over loopback and passes your domain through untouched.
 - A **localhost ladder** (`http://127.0.0.1:8799` on this machine only) lets
   you do the very first sign-in before your domain is added. In the Caddy
   variant it is bound to this machine's loopback, so nobody on the network
@@ -37,10 +39,13 @@ make that workable, both automatically:
 ## Using Nginx Proxy Manager instead (ports 80/443 already taken)
 
 Skip the Caddy front door with the bundled variant file `compose.npm.yaml`. Your
-NPM keeps doing HTTPS; Pi Roam gets one small TCP forwarder so NPM can reach
-it (Pi Roam itself still only listens on its own loopback; the forwarder
-is NPM's door, and a LAN proxy in the same network space serves
-`http://127.0.0.1:<port>` on this machine and the LAN address). Your Pi Roam folder
+NPM keeps doing HTTPS; Pi Roam's single container also runs one small TCP
+forwarder so NPM can reach it (Pi Roam itself still only listens on its
+own loopback; the embedded forwarder is NPM's door, and an embedded LAN
+proxy in the same container serves
+`http://127.0.0.1:<port>` on this machine and the LAN address). Because it
+is all one container, restarting Pi Roam alone is always safe and
+complete there. Your Pi Roam folder
 is the same `PI_ROAM_HOST_DIR/pi-roam` in both variants, so if you ever
 switch files, your Pi Roam data carries over — but stop one variant before
 starting the other, and never run both at once: stop the old one with its
@@ -206,8 +211,8 @@ docker compose up -d --build
 ```
 
 That one command builds the Pi Roam image (pinned Node 26.15.1 + Pi Roam
-1.11.0) and starts all containers (in the Nginx Proxy Manager variant, add
-`-f compose.npm.yaml`). They come back after reboots on their own.
+1.11.0) and starts all containers (in the Nginx Proxy Manager variant use
+`-f compose.npm.yaml` — one container). They come back after reboots on their own.
 
 ## First sign-in
 
@@ -226,8 +231,9 @@ That one command builds the Pi Roam image (pinned Node 26.15.1 + Pi Roam
    ```
 
    (A fresh owner link can also be printed by restarting the stack: the
-   start-up log line always carries a new one. Restart **all** containers —
-   see the warning under Day to day.)
+   start-up log line always carries a new one. In the Caddy variant restart
+   **all** containers — see the warning under Day to day; in the NPM
+   variant the single `pi-roam` container is the whole stack.)
 3. Once signed in, open **Settings → Public address** and add your domain.
    From then on, your domain works from any browser or phone, and invite
    links point at it. Your domain refusing you for the first minutes is
@@ -241,7 +247,7 @@ The ladder stays afterwards as a way in from the machine itself (useful
 if the domain or certificate ever breaks). In the Caddy variant it never
 leaves the machine: `127.0.0.1` in the publish rule means other computers
 cannot reach it. In the Nginx Proxy Manager variant,
-`http://127.0.0.1:<port>` on the server reaches the same LAN proxy, which
+`http://127.0.0.1:<port>` on the server reaches the same embedded LAN proxy, which
 is published on all IPv4 interfaces by default, unencrypted
 (`PI_ROAM_LAN_BIND` — see the warning in the NPM section and Security
 choices).
@@ -250,28 +256,36 @@ choices).
 
 *(Commands below are written for the Caddy variant. In the Nginx Proxy
 Manager variant, use `docker compose -f compose.npm.yaml …` in place of
-every `docker compose …` — using the wrong file restarts Pi Roam without
-its forwarder and LAN proxy and strands them.)*
+every `docker compose …` — and note the restart warning below applies
+only to the Caddy variant: the NPM variant is a single container whose
+forwarder and LAN proxy live inside it, so restarting `pi-roam` alone
+there is safe and complete.)*
 
 | Job | How |
 | --- | --- |
 | Status | `docker compose ps` / `docker compose exec pi-roam pi-roam status --dir /data/pi` |
 | Logs | `docker compose logs -f pi-roam` (also has the owner link — keep private) |
-| Restart | `docker compose restart` — **always all containers together, never pi-roam alone** (see warning below) |
+| Restart | `docker compose restart` — in the Caddy variant **always all containers together, never pi-roam alone** (see warning below); in the NPM variant the single `pi-roam` container is the whole stack, so restarting it alone is safe |
 | Stop | `docker compose down` (your files stay in `PI_ROAM_HOST_DIR`) |
 | Update | Set `PI_ROAM_VERSION=` in `.env` to the new exact release, back up first (below), then `docker compose up -d --build` |
 | Roll back | Set `PI_ROAM_VERSION=` back to the previous release and rebuild. Check the release notes first: a newer Pi may have written data an older one cannot read — restore from backup if so. |
 
-> ⚠️ **Never restart (or let crash-restart) `pi-roam` on its own.** Caddy (or, in the Nginx Proxy Manager
-> variant, the forwarder and LAN proxy) lives inside Pi Roam's network space; if Pi Roam's container restarts
-> alone, it gets a new network space and Caddy/the forwarder/LAN proxy is stranded in the old one —
+> ⚠️ **Caddy variant only: never restart (or let crash-restart) `pi-roam` on its own.** There, Caddy
+> lives inside Pi Roam's network space; if Pi Roam's container restarts
+> alone, it gets a new network space and Caddy is stranded in the old one —
 > all containers look "running" while the site is dead. `docker compose
 > restart` (all) is the safe move — always restart **all of them together** with the variant's own
-> file (`docker compose -f compose.npm.yaml restart` in the NPM variant),
-> even after a crash. A plain `up -d` is not enough: if Docker already
+> file, even after a crash. A plain `up -d` is not enough: if Docker already
 > restarted pi-roam alone, the configuration looks converged and the
-> stranded sidecar is never recreated.
+> stranded Caddy is never recreated.
 > If the site is dead but all containers show running, restart them all.
+> **This does not apply to the Nginx Proxy Manager variant:** there the
+> forwarder and LAN proxy run inside the single `pi-roam` container
+> (embedded, supervised by its entrypoint), so restarting or recreating
+> that one container always recreates everything together — use its
+> Start/Restart button or `docker compose -f compose.npm.yaml restart`
+> freely. (That variant used to run them as separate namespace-sharing
+> containers; the stranding failure is exactly why it no longer does.)
 
 ## Backups — read this part
 
@@ -337,9 +351,9 @@ root); skip it and Caddy simply fetches a fresh certificate.
 
 - Pi Roam listens on loopback inside its container only, and Caddy —
   or, in the Nginx Proxy Manager variant, the raw-TCP forwarder and the
-  LAN proxy — the only other processes in that network space, are the
-  only way in besides the ladder (host loopback in the Caddy variant; in
-  the NPM variant the LAN proxy below, also published on the LAN
+  LAN proxy embedded in Pi Roam's own container —
+  are the only way in besides the ladder (host loopback in the Caddy variant; in
+  the NPM variant the embedded LAN proxy below, also published on the LAN
   address). **Plain warning
   for the NPM variant:** the forwarder also answers on the joined network
   (port 8797), and anyone who can dial it directly can forge Pi Roam's
@@ -371,21 +385,34 @@ root); skip it and Caddy simply fetches a fresh certificate.
   turns off the server's own loopback/SSH-tunnel ladder); only
   `PI_ROAM_LAN_BIND=127.0.0.1`, a firewall, or a private VLAN closes it on
   an untrusted network.
-- Pi Roam runs as a non-root user, read-only root filesystem, no Linux
-  capabilities, no new privileges. It can still write where it must: the
-  host folder you chose (bind-mounted) and a bounded scratch `/tmp`. Caddy runs as its image's default
-  user (root in-container) with all capabilities dropped except binding
-  80/443 — and its admin API is switched off, so tools inside the stack
-  cannot reprogram it.
-- Versions pinned (Pi Roam by exact release; Node, Caddy and the NPM
-  variant's socat forwarder by version and digest) — upgrades happen when
-  you change a number, not by surprise.
+- Pi Roam runs as a non-root user, read-only root filesystem, and no new
+  privileges, with all Linux capabilities dropped except one harmless
+  allowance: in the NPM variant the container's bounding set keeps
+  NET_BIND_SERVICE because the embedded Caddy binary may carry that file
+  capability — and if it does, a bounding set without it makes the kernel
+  refuse to exec the binary at all. Its processes still run as the
+  non-root user and its listener needs no privilege. The container also
+  has a generous process cap (`pids_limit: 2048`) so a pile-up of
+  forwarder connections (socat forks per connection) cannot fork without
+  bound; no memory/CPU cap is set — Pi and its session tools are the
+  container's real workload on this trusted personal stack. All Pi Roam
+  processes can still write where they must: the host folder you chose
+  (bind-mounted) and a bounded scratch `/tmp`. In the Caddy variant,
+  Caddy runs as its image's default user (root in-container) with all
+  capabilities dropped except binding 80/443 — and its admin API is
+  switched off, so tools inside the stack cannot reprogram it. (The NPM
+  variant's embedded Caddy has its admin API off too.)
+- Versions pinned (Pi Roam by exact release; Node and Caddy by version
+  and digest — in the NPM variant the Caddy binary is copied into the Pi
+  image from that same pinned build, and socat comes from the image's
+  Debian packages) — upgrades happen when you change a number, not by
+  surprise.
   System packages inside the image are the one unpinned layer.
 - In the Caddy variant the compose network is stack-private by design
   (the ladder also answers inside it) — never join other services to it.
   In the Nginx Proxy Manager variant Pi Roam and NPM meet on a
   dedicated `pi-roam` network created by this stack, so NPM can reach
-  the forwarder. Keep it dedicated (NPM + Pi Roam only): as explained
+  the embedded forwarder. Keep it dedicated (NPM + Pi Roam only): as explained
   above, dialing it can forge local admission, sign-in tokens
   notwithstanding.
 - Container logs rotate (10 MB × 3) so they cannot fill the disk. The Caddy
@@ -396,9 +423,9 @@ root); skip it and Caddy simply fetches a fresh certificate.
   advanced config.
 - The hop from the front door to Pi Roam stays inside the container's own
   network space, over loopback: plain HTTP from Caddy (Pi Roam's
-  documented proxy pattern), or raw TCP from the NPM-variant forwarder,
+  documented proxy pattern), or raw TCP from the NPM-variant embedded forwarder,
   which passes headers untouched
-  (the LAN proxy there is the designed exception: it rewrites Host/Origin
+  (the embedded LAN proxy there is the designed exception: it rewrites Host/Origin
   and strips forwarded headers before handing a local request to Pi
   Roam). Never publish Pi Roam's own port to "make it reachable"; that
   would undo this.
@@ -435,40 +462,57 @@ root); skip it and Caddy simply fetches a fresh certificate.
 - **Certificate never appears / site unreachable (Caddy variant)** — check DNS points at this
   server and ports 80/443 arrive (see step 2 above); Caddy's logs say why.
   Until the certificate exists, use the ladder locally.
-- **Owner link expired** — restart **all** containers; the start-up log
-  line prints a fresh one:
+- **Owner link expired** — restart the stack (in the Caddy variant,
+  **all** containers together; in the NPM variant, the single `pi-roam`
+  container is the whole stack); the start-up log line prints a fresh one:
   `docker compose restart`, then `docker compose logs pi-roam` (add `-f compose.npm.yaml` in the NPM variant).
-- **Site dead, all containers "running"** — Caddy/the forwarder/LAN proxy was
+- **Site dead, all containers "running" (Caddy variant)** — Caddy was
   stranded by a pi-roam-only restart (see the warning under Day to day):
-  `docker compose restart` (all, with the variant's own `-f` file).
-- **LAN address does not load (NPM variant)** — check all three containers
-  are running (use the stack's Deploy/Up, not pi-roam alone), that you used
+  `docker compose restart` (all, with the variant's own `-f` file). The
+  NPM variant cannot strand this way (single container): if its one
+  container is running but the site is dead, read its logs — the
+  entrypoint exits (and Docker restarts everything) if any embedded
+  process dies, so a still-running container with a dead site points at
+  NPM's side (attachment or proxy-host settings, next bullets) — or at a
+  wedged-but-alive process, which supervision cannot see (it only reacts
+  to exits): check the container log timestamps; restarting the container
+  is the reset.
+- **LAN address does not load (NPM variant)** — check the single
+  `pi-roam` container is running (the entrypoint logs a startup line for
+  each embedded process — Pi Roam, forwarder, LAN proxy), that you used
   plain `http://` (not https), your `PI_ROAM_PORT` (default 8799), and that
   `PI_ROAM_LAN_BIND` is either unset/`0.0.0.0` or an IPv4 address this
   server actually has (a specific LAN IP also disables
   `http://127.0.0.1:<port>` on the server itself and SSH tunnels). A 403
   means the request did not arrive as a local one —
-  check the `lan-proxy` container is running and was restarted together
-  with `pi-roam` and the forwarder.
-- **Forwarder container is stopped/never started (NPM variant)** — starting
-  `pi-roam` alone (e.g. its Start/Restart button in Dockhand's Containers
-  list) does not start the forwarder or LAN proxy, and its `unless-stopped`
-  restart policy only revives a container that was running. Use the stack's
-  Deploy/Up instead, which starts them all in dependency order. If the
-  forwarder shows Exited after a stack deploy, its log's first lines say why.
+  check the `pi-roam` container's log for the embedded LAN proxy
+  starting cleanly (it is the `caddy` process in the same container — if
+  it died, the entrypoint would have restarted the whole container).
+- **Forwarder/LAN proxy not answering (NPM variant)** — they are embedded
+  processes inside the single `pi-roam` container now, supervised by its
+  entrypoint: if either dies, the entrypoint brings the container down and
+  Docker restarts all three together, so no separate forwarder container
+  exists to start any more (Start/Restart on `pi-roam` alone is safe and
+  complete). If the site is still dead with the container running, check
+  `docker compose -f compose.npm.yaml logs pi-roam` — startup errors from
+  all three processes land there (Docker prefixes them all with the one
+  container name).
 - **Pi Roam healthy but NPM says 502 (NPM variant)** — first check NPM is
   actually attached to the `pi-roam` network (`docker network inspect pi-roam`,
   or your `NPM_NETWORK` name) — re-attach per step 2 if NPM was recreated.
-  Then suspect the forwarder, not Pi Roam: restart all of them together and
+  Then suspect the embedded forwarder, not Pi Roam: restart the `pi-roam`
+  container (that restarts all three embedded processes together) and
   confirm NPM forwards to `pi-roam:8797` over that network. On
   IPv6-enabled Docker networks NPM may also resolve `pi-roam` to an IPv6
   address the IPv4-only forwarder does not answer — if 502 persists after
-  a restart-all, check that resolution.
+  that restart, check that resolution.
 - **NPM shows 502 Bad Gateway** — Pi Roam is not reachable through the
-  forwarder (or NPM is not attached to its network — see the bullet above):
-  check all containers are running (restart all together, see
-  the warning under Day to day), that NPM forwards to host `pi-roam` port
-  `8797`, and that they sit on the same network (default `pi-roam`).
+  embedded forwarder (or NPM is not attached to its network — see the bullet above):
+  check the single `pi-roam` container is running (restart it — that is
+  the whole NPM-variant stack; in the Caddy variant restart all containers
+  together, see the warning under Day to day), that NPM forwards to host
+  `pi-roam` port `8797`, and that they sit on the same network (default
+  `pi-roam`).
 - **Domain through NPM still refused (403) after adding it** — the address in
   Settings → Public address must match exactly the domain name NPM receives
   (same spelling, no port number on the end).
@@ -488,9 +532,9 @@ root); skip it and Caddy simply fetches a fresh certificate.
 | File | Purpose |
 | --- | --- |
 | `compose.yaml` | Default stack: Pi Roam + Caddy in its network space, bind mounts under `PI_ROAM_HOST_DIR`, hardening, health checks |
-| `compose.npm.yaml` | Nginx Proxy Manager variant: Pi Roam + TCP forwarder (NPM door) + LAN proxy (LAN door) on the dedicated `pi-roam` network — no Caddy front door, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
-| `Dockerfile` | Pi Roam image (pinned Node + pinned Pi Roam + runtime tools) |
-| `entrypoint.sh` | First-start folder/seed creation; starts `pi-roam server` in the foreground on loopback |
+| `compose.npm.yaml` | Nginx Proxy Manager variant: single Pi Roam container with embedded TCP forwarder (NPM door) + LAN proxy (LAN door) on the dedicated `pi-roam` network — no Caddy front door, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
+| `Dockerfile` | Pi Roam image (pinned Node + pinned Pi Roam + runtime tools; in the NPM variant also the embedded socat forwarder and copied Caddy binary) |
+| `entrypoint.sh` | First-start folder/seed creation; starts `pi-roam server` in the foreground on loopback (and, with `PI_ROAM_SIDECARS=1` in the NPM variant, supervises the embedded forwarder + LAN proxy alongside it) |
 | `Caddyfile` | Your domain → HTTPS → Pi Roam, plus the localhost ladder |
 | `Caddyfile.lan` | NPM variant only: LAN address → Pi Roam as a local request (Host/Origin rewritten, forwarded headers stripped) |
 | `.env.example` | Template: copy to `.env`; both variants need `PI_ROAM_HOST_DIR`, Caddy variant also needs your domain, NPM variant: `NPM_NETWORK` only to override the network name, plus optional version/port/time-zone |

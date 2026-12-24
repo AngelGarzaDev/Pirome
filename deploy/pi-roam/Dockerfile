@@ -9,11 +9,12 @@ ARG PI_ROAM_VERSION=1.11.0
 #   git             — the git backend (changes view) and plugin installs from git URLs
 #   openssh-client  — the SSH-host feature (ssh / ssh -O check)
 #   ripgrep         — shell searches the agents run in sessions
+#   socat           — the embedded forwarder (NPM variant; entrypoint-supervised)
 #   ca-certificates — TLS verification for providers and registries
 #   libatomic1      — the Node 26 binary links against it
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates git libatomic1 openssh-client ripgrep \
+      ca-certificates git libatomic1 openssh-client ripgrep socat \
  && rm -rf /var/lib/apt/lists/*
 
 # The pinned Pi Roam release. `pi-roam --version` makes the build fail loudly
@@ -21,6 +22,14 @@ RUN apt-get update \
 RUN npm install -g "@earendil-works/pi-roam@${PI_ROAM_VERSION}" \
  && npm cache clean --force \
  && pi-roam --version
+
+# Embedded LAN proxy binary (NPM variant only; the entrypoint starts it
+# when PI_ROAM_SIDECARS=1): the same pinned Caddy build the front-door
+# variant runs as its own container, copied in so the NPM variant needs
+# no second container sharing the namespace — recreating the Pi container
+# alone can then never strand a sidecar in a dead namespace.
+COPY --from=caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d /usr/bin/caddy /usr/local/bin/caddy
+COPY Caddyfile.lan /etc/pi-roam/Caddyfile.lan
 
 ENV PI_ROAM_ROOT=/data \
     HOME=/data/home \
@@ -40,9 +49,11 @@ ENV PI_ROAM_ROOT=/data \
 # the one host-side mkdir/chown, documented in README.md.
 #
 # Pi Roam 1.11.0 listens on 127.0.0.1 inside the container (no --host option in
-# this release). That is why Caddy shares this container's network namespace
-# in compose.yaml: loopback stays loopback for the proxy, and no other
-# container or host port can reach Pi Roam except Caddy's two listeners.
+# this release). In compose.yaml a Caddy sidecar shares this container's
+# network namespace and proxies over loopback. In compose.npm.yaml the
+# forwarder and LAN proxy run INSIDE this container as entrypoint-supervised
+# children (PI_ROAM_SIDECARS=1): one container recreates atomically, so a
+# restart can never strand them in a dead network namespace.
 RUN mkdir -p /data/pi/plugins /data/home/.config/pi /data/runtime \
  && chown -R node:node /data \
  && chmod 0700 /data /data/pi /data/pi/plugins /data/runtime

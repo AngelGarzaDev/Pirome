@@ -1,15 +1,19 @@
-#!/bin/sh
+#!/bin/bash
 # Pi Roam container entrypoint.
 #
 # `server` (the default) starts Pi Roam in the foreground — the container's
 # main process. Pi Roam 1.11.0 listens on 127.0.0.1 only (this release has no
-# --host option), by design here: Caddy shares this container's network
-# namespace (see compose.yaml) and proxies to it over loopback. Only the
-# stack's own sidecars sharing that namespace can reach Pi Roam (Caddy in
-# compose.yaml; forwarder + LAN proxy in compose.npm.yaml).
+# --host option), by design here: in compose.yaml a Caddy sidecar shares this
+# container's network namespace and proxies to it over loopback; in
+# compose.npm.yaml the forwarder and LAN proxy run inside this container as
+# supervised children (PI_ROAM_SIDECARS=1, below) and dial it over loopback.
+# Only those proxies can reach Pi Roam; no other container or host port can.
 #
 # Any other command is exec'd as-is, for one-off maintenance inside the
 # container, e.g. `pi-roam status --dir /data/pi`.
+#
+# Bash (not sh) for one reason: `wait -n` in the supervised mode below, so
+# the entrypoint notices whichever child exits first.
 set -eu
 # Everything this Pi creates starts owner-only; the server and its session
 # tools inherit this umask.
@@ -51,6 +55,79 @@ if [ "$#" -eq 0 ] || [ "$1" = "server" ]; then
   esac
   if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
     echo "pi-roam-entrypoint: PI_ROAM_PORT '$PORT' is outside 1-65535." >&2; exit 1
+  fi
+  if [ "${PI_ROAM_SIDECARS:-0}" = "1" ]; then
+    # Embedded sidecars (NPM variant): the forwarder and the LAN proxy run
+    # as children of this entrypoint, in this same container — there is no
+    # second container sharing the namespace, so recreating this container
+    # (restart, update, Dockhand button) can never strand them. If any child
+    # exits, bring the rest down and exit with its status; Docker then
+    # restarts the whole container (restart: unless-stopped restarts on any
+    # spontaneous exit). Caddy's XDG homes are scoped to the Caddy process
+    # alone (below) — Pi and session tools keep their usual XDG resolution
+    # under $HOME on the bind mount.
+    #
+    # Shutdown protocol (both paths): TERM everyone, poll a bounded grace
+    # (about 20 seconds, inside compose stop_grace_period 30s), then KILL
+    # survivors. On the stop path the trap removes itself, then WAITS for
+    # graceful shutdown to finish before exiting — exiting PID 1 earlier
+    # would make the kernel SIGKILL Pi mid-flush. A second TERM during the
+    # child-death shutdown is a deliberate escape hatch (default action:
+    # this shell dies, namespace teardown kills everything).
+    # The forwarder runs in its own session (setsid, when available) so its
+    # per-connection fork children can be signalled as a group, not just
+    # the listener master; without setsid they are reaped by namespace
+    # teardown when PID 1 exits, and in-flight forks end when Pi exits.
+    # Caddy's data/config homes live on the /tmp tmpfs (scratch only).
+    SOCAT_PID=""
+    CADDY_PID=""
+    PI_PID=""
+    SOCAT_PGID=""
+    shutdown_children() {
+      kill -TERM "$PI_PID" "$CADDY_PID" "$SOCAT_PID" 2>/dev/null || true
+      if [ -n "$SOCAT_PGID" ]; then kill -TERM "-$SOCAT_PGID" 2>/dev/null || true; fi
+      i=0
+      while [ "$i" -lt 40 ]; do
+        alive=0
+        for p in "$PI_PID" "$CADDY_PID" "$SOCAT_PID"; do
+          [ -n "$p" ] || continue
+          kill -0 "$p" 2>/dev/null || continue
+          st=$(cut -d' ' -f3 "/proc/$p/stat" 2>/dev/null || echo '?')
+          [ "$st" = "Z" ] && continue
+          alive=1
+        done
+        [ "$alive" = "0" ] && break
+        sleep 0.5
+        i=$((i + 1))
+      done
+      kill -KILL "$PI_PID" "$CADDY_PID" "$SOCAT_PID" 2>/dev/null || true
+      if [ -n "$SOCAT_PGID" ]; then kill -KILL "-$SOCAT_PGID" 2>/dev/null || true; fi
+    }
+    trap 'trap - TERM INT; shutdown_children; wait 2>/dev/null || true; exit 143' TERM INT
+    CADDY_DATA_HOME="${XDG_DATA_HOME:-/tmp/caddy-data}"
+    CADDY_CONFIG_HOME="${XDG_CONFIG_HOME:-/tmp/caddy-config}"
+    mkdir -p "$CADDY_DATA_HOME" "$CADDY_CONFIG_HOME"
+    if command -v setsid >/dev/null 2>&1; then
+      setsid socat "TCP-LISTEN:8797,reuseaddr,fork" "TCP:127.0.0.1:$PORT" &
+      SOCAT_PID=$!
+      SOCAT_PGID=$SOCAT_PID
+    else
+      socat "TCP-LISTEN:8797,reuseaddr,fork" "TCP:127.0.0.1:$PORT" &
+      SOCAT_PID=$!
+    fi
+    echo "pi-roam-entrypoint: embedded forwarder (socat) pid $SOCAT_PID -> 127.0.0.1:$PORT on 8797"
+    XDG_DATA_HOME="$CADDY_DATA_HOME" XDG_CONFIG_HOME="$CADDY_CONFIG_HOME" caddy run --config /etc/pi-roam/Caddyfile.lan --adapter caddyfile &
+    CADDY_PID=$!
+    echo "pi-roam-entrypoint: embedded LAN proxy (caddy) pid $CADDY_PID on 8800"
+    pi-roam server --dir "$PI_DIR" --port "$PORT" "$@" &
+    PI_PID=$!
+    echo "pi-roam-entrypoint: pi-roam pid $PI_PID on 127.0.0.1:$PORT (embedded sidecars supervised)"
+    STATUS=0
+    wait -n || STATUS=$?
+    trap - TERM INT
+    shutdown_children
+    wait 2>/dev/null || true
+    exit "$STATUS"
   fi
   exec pi-roam server --dir "$PI_DIR" --port "${PI_ROAM_PORT:-8799}" "$@"
 fi
