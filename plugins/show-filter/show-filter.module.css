@@ -1,0 +1,30 @@
+.root {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.label {
+	font-size: 12px;
+	opacity: 0.7;
+	margin-right: 2px;
+}
+
+.button {
+	font: inherit;
+	font-size: 12px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	border: 1px solid transparent;
+	background: transparent;
+	cursor: pointer;
+}
+
+.button:hover {
+	border-color: currentColor;
+}
+
+.button[aria-pressed="true"] {
+	border-color: currentColor;
+	font-weight: 600;
+}
