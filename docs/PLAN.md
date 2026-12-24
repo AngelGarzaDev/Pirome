@@ -163,6 +163,7 @@ compatibility and recommend.
 - **Size:** medium · **Depends on:** step 0
 - **Done when:** dictate into the composer by mic; replies can be read aloud
   in chunks using configured STT/TTS services.
+- **Status:** built on `work/voice-item7` (plugin `angel.voice`): a Dictate button in the composer controls slot records a clip and inserts the transcription at the caret; a Listen button on each answer foot speaks replies chunk by chunk (800 chars, markdown stripped) through the configured TTS; a Settings → Speech configuration thing holds STT/TTS URLs, models and voice plus an environment-reference-only API key (`$NAME`, resolved server-side from the Pi machine's environment and never stored). Verified: biome clean (4 info-level suggestions), 25 tests pass, TS 5 stand-in typecheck exit 0, `pi-roam plugin check` exit 0 (2 benign warnings). Independent reviewer must-finds fixed before merge (dictation start/unmount races, playback generation and pending-promise handling, object-URL leaks, secret-ref re-validation, 60-second upstream timeouts plus a 25 MiB speak-response cap, cleartext-http key warnings, decimal-safe chunking). Sandbox limits: native tsc 7.1.1-rc (no `/proc/self/exe` here) and a live dev-Pi mic plus real STT/TTS click-through are still pending a normal machine.
 
 ### 8. Voice conversation mode — medium
 
