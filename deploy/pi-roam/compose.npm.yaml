@@ -159,6 +159,8 @@ networks:
     # NPM can forward to pi-roam:8797. Prefer a DEDICATED network holding
     # only NPM + Pi Roam (see README): anyone who can dial the forwarder
     # on this network can forge loopback local admission (sign-in/link
-    # tokens still required). Set NPM_NETWORK in .env to its name.
+    # tokens still required). The default below is pi-roam-npm, the
+    # dedicated network from the README; set NPM_NETWORK in .env only to
+    # use a different network (e.g. NPM's shared one, deliberately).
     external: true
-    name: ${NPM_NETWORK:-nginx-proxy-manager_default}
+    name: ${NPM_NETWORK:-pi-roam-npm}
