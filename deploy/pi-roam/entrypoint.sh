@@ -5,8 +5,8 @@
 # main process. Pi Roam 1.11.0 listens on 127.0.0.1 only (this release has no
 # --host option), by design here: Caddy shares this container's network
 # namespace (see compose.yaml) and proxies to it over loopback. Only the
-# stack's own sidecars sharing that namespace can reach Pi Roam directly (Caddy in
-# compose.yaml; the forwarder in compose.npm.yaml).
+# stack's own sidecars sharing that namespace can reach Pi Roam (Caddy in
+# compose.yaml; forwarder + LAN proxy in compose.npm.yaml).
 #
 # Any other command is exec'd as-is, for one-off maintenance inside the
 # container, e.g. `pi-roam status --dir /data/pi`.
@@ -46,8 +46,8 @@ if [ "$#" -eq 0 ] || [ "$1" = "server" ]; then
       echo "pi-roam-entrypoint: PI_ROAM_PORT '$PORT' is not a port number." >&2; exit 1 ;;
     0[0-9]*)
       echo "pi-roam-entrypoint: PI_ROAM_PORT '$PORT' must not have a leading zero." >&2; exit 1 ;;
-    80|443|8797)
-      echo "pi-roam-entrypoint: PI_ROAM_PORT must not be $PORT (80/443 belong to proxies; 8797 is used inside the container by the ladder/forwarder)." >&2; exit 1 ;;
+    80|443|8797|8800)
+      echo "pi-roam-entrypoint: PI_ROAM_PORT must not be $PORT (80/443 belong to proxies; 8797 is the forwarder's and 8800 the LAN proxy's in-container port)." >&2; exit 1 ;;
   esac
   if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
     echo "pi-roam-entrypoint: PI_ROAM_PORT '$PORT' is outside 1-65535." >&2; exit 1
