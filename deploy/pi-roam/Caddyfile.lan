@@ -41,6 +41,14 @@
 		header_up -X-Forwarded-*
 		header_up -Forwarded
 		header_up -X-Real-IP
+		# Pi builds the page's CSP stamp from the loopback origin it
+		# sees through this proxy. Your browser can't match that
+		# address, so it refuses the app's own scripts (black page).
+		# Rewrite just the loopback host:port in the stamp to the
+		# browser-facing host:port — the published host port is
+		# always PI_ROAM_PORT (see compose.npm.yaml). The nonce
+		# and the rest of the policy are untouched.
+		header_down Content-Security-Policy "127\.0\.0\.1:\d+" "{http.request.host}:{$PI_ROAM_PORT:8799}"
 	}
 
 	log {
