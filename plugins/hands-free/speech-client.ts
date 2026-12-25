@@ -31,10 +31,10 @@ function checkUrl(url: string, label: string): void {
 	try {
 		parsed = new URL(url);
 	} catch {
-		throw new Error(label + " must start with http:// or https://");
+		throw new Error(`${label} must start with http:// or https://`);
 	}
 	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-		throw new Error(label + " must start with http:// or https://");
+		throw new Error(`${label} must start with http:// or https://`);
 	}
 }
 

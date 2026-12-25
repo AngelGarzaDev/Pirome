@@ -13,10 +13,12 @@ import {
 	type ComposerButtonProps,
 	composerPart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SpeechKind } from "./contract.ts";
+import { applyHandsFreeTo } from "./filter.ts";
+import styles from "./hands-free.module.css";
 import { messages } from "./messages.ts";
-import { voicePlugin } from "./plugin.ts";
+import { handsFreePlugin } from "./plugin.ts";
 import {
 	cleanSettings,
 	DEFAULT_SETTINGS,
@@ -24,9 +26,94 @@ import {
 	type SpeechSettingsValue,
 	speechChunks,
 } from "./speech-client.ts";
-import styles from "./voice.module.css";
 
 const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
+
+/**
+ * Hands-free state: one posture for this browser (away from the screen is a device posture, not a chat's),
+ * kept in browser storage and broadcast on the page so the toggle, the filter, and read-aloud agree.
+ * Flipping it is a tap on the toggle — the control follows the person holding the device.
+ */
+const MODE_KEY = "angel.hands-free:on";
+const MODE_EVENT = "angel-hands-free-mode";
+
+function readMode(): boolean {
+	try {
+		return window.localStorage.getItem(MODE_KEY) === "on";
+	} catch {
+		return false;
+	}
+}
+
+function useHandsFree(): readonly [boolean, (on: boolean) => void] {
+	const [on, setOn] = useState<boolean>(readMode);
+	useEffect(() => {
+		const sync = () => setOn(readMode());
+		window.addEventListener(MODE_EVENT, sync);
+		window.addEventListener("storage", sync);
+		return () => {
+			window.removeEventListener(MODE_EVENT, sync);
+			window.removeEventListener("storage", sync);
+		};
+	}, []);
+	const set = useCallback((next: boolean) => {
+		try {
+			if (next) window.localStorage.setItem(MODE_KEY, "on");
+			else window.localStorage.removeItem(MODE_KEY);
+		} catch {
+			// Storage blocked: the mode still applies for this page.
+		}
+		window.dispatchEvent(new CustomEvent(MODE_EVENT));
+		setOn(next);
+	}, []);
+	return [on, set] as const;
+}
+
+/** Answers already read aloud hands-free in this page's life (never twice). */
+const READ_ALOUD = new Set<string>();
+
+/** The big Hands-free toggle under the composer, and the conversation-only filter it drives for this chat. */
+function HandsFreeToggle({ where }: ComposerButtonProps) {
+	const [on, setOn] = useHandsFree();
+	const conversation = where.conversation === undefined ? null : String(where.conversation);
+	useEffect(() => {
+		if (conversation === null) return;
+		applyHandsFreeTo(document, conversation, on);
+		let queued = false;
+		const reapply = () => {
+			if (queued) return;
+			queued = true;
+			requestAnimationFrame(() => {
+				queued = false;
+				applyHandsFreeTo(document, conversation, on);
+			});
+		};
+		const observer = new MutationObserver(reapply);
+		if (document.body !== null) {
+			observer.observe(document.body, {
+				childList: true,
+				subtree: true,
+				attributes: true,
+				attributeFilter: ["data-status"],
+			});
+		}
+		return () => {
+			observer.disconnect();
+			applyHandsFreeTo(document, conversation, false);
+		};
+	}, [conversation, on]);
+	return (
+		<button
+			type="button"
+			className={styles.modeButton}
+			aria-pressed={on}
+			data-hands-free-mode=""
+			onClick={() => setOn(!on)}
+		>
+			{on ? "Hands-free on — tap to turn off" : "Hands-free — tap to turn on"}
+		</button>
+	);
+}
 
 function DictateButton({ insert }: ComposerButtonProps) {
 	const [state, setState] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
@@ -66,7 +153,7 @@ function DictateButton({ insert }: ComposerButtonProps) {
 		}
 		setState("transcribing");
 		try {
-			const res = await fetch(voicePlugin.route("transcribe"), {
+			const res = await fetch(handsFreePlugin.route("transcribe"), {
 				method: "POST",
 				body: blob,
 			});
@@ -201,6 +288,7 @@ function DictateButton({ insert }: ComposerButtonProps) {
 }
 
 function ListenFoot(props: AnswerFootProps) {
+	const [handsFree] = useHandsFree();
 	const { BuiltIn, answer } = props;
 	const chunks = useMemo(() => speechChunks(answer.markdown), [answer.markdown]);
 	const [busy, setBusy] = useState(false);
@@ -218,6 +306,7 @@ function ListenFoot(props: AnswerFootProps) {
 	};
 
 	const stop = () => {
+		READ_ALOUD.add(props.answer.key);
 		cancelledRef.current = true;
 		generationRef.current += 1;
 		pendingRef.current?.resolve();
@@ -240,7 +329,7 @@ function ListenFoot(props: AnswerFootProps) {
 			for (const chunk of chunks) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
 				setPlaying(true);
-				const res = await fetch(voicePlugin.route("speak"), {
+				const res = await fetch(handsFreePlugin.route("speak"), {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ text: chunk }),
@@ -297,6 +386,17 @@ function ListenFoot(props: AnswerFootProps) {
 			urlsRef.current = [];
 		};
 	}, []);
+
+	const playRef = useRef(play);
+	playRef.current = play;
+	const wasArrived = useRef(props.arrived);
+	useEffect(() => {
+		const became = props.arrived && !wasArrived.current;
+		wasArrived.current = props.arrived;
+		if (!handsFree || !became || chunks.length === 0 || READ_ALOUD.has(props.answer.key)) return;
+		READ_ALOUD.add(props.answer.key);
+		void playRef.current();
+	}, [handsFree, props.arrived, props.answer.key, chunks.length]);
 
 	if (chunks.length === 0) {
 		return <BuiltIn {...props} />;
@@ -436,8 +536,13 @@ export default defineFacet((_host, self) => {
 	});
 	composerPart(self, {
 		slot: "controls",
-		part: voicePlugin.id("dictate"),
+		part: handsFreePlugin.id("dictate"),
 		component: DictateButton,
+	});
+	composerPart(self, {
+		slot: "below",
+		part: handsFreePlugin.id("mode"),
+		component: HandsFreeToggle,
 	});
 	self.contribute(Components, [componentOf(AnswerFoot, ListenFoot, { replaces: true })]);
 	self.contribute(Translations, messages.translations);

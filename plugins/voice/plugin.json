@@ -1,7 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "angel.voice",
-	"version": "0.1.0",
-	"title": "Voice",
-	"description": "Dictate into the composer by microphone and listen to replies read aloud, using speech services you configure (speech-to-text and text-to-speech)."
-}

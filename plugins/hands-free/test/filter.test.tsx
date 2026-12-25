@@ -1,9 +1,8 @@
-// Applying a mode to transcript-shaped DOM: Conversation keeps said rows, Problems keeps failed
-// rows, Everything restores all; other conversations on the page are untouched.
+// The hands-free filter on transcript-shaped DOM: on keeps only what was said (user and answer rows),
+// off brings every row back; other conversations on the page are untouched.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyShowMode, applyShowModeTo } from "../apply-filter.ts";
-import { classifyRow as classify } from "../show-modes.ts";
+import { applyHandsFree, applyHandsFreeTo, isConversationRow } from "../filter.ts";
 
 function fixture() {
 	document.body.innerHTML =
@@ -21,40 +20,27 @@ function fixture() {
 	return { section, shown };
 }
 
-describe("show filter rows", () => {
-	it("classifies rows by their markers", () => {
+describe("hands-free filter", () => {
+	it("classifies only user and answer rows as conversation", () => {
 		const { section } = fixture();
 		const rows = Array.from(section.querySelectorAll("[data-row-key]"));
-		assert.equal(classify(rows[0] as Element), "conversation");
-		assert.equal(classify(rows[1] as Element), "conversation");
-		assert.equal(classify(rows[2] as Element), "work");
-		assert.equal(classify(rows[3] as Element), "problem");
-		assert.equal(classify(rows[4] as Element), "work");
-		assert.equal(classify(rows[3] as Element), "problem");
+		assert.deepEqual(
+			rows.map((row) => isConversationRow(row)),
+			[true, true, false, false, false],
+		);
 	});
 
-	it("Conversation keeps only what was said", () => {
+	it("on keeps only what was said; off brings every row back", () => {
 		const { section, shown } = fixture();
-		applyShowMode(section, "conversation");
+		applyHandsFree(section, true);
 		assert.deepEqual(shown(), [true, true, false, false, false]);
-	});
-
-	it("Problems keeps only failed rows", () => {
-		const { section, shown } = fixture();
-		applyShowMode(section, "problems");
-		assert.deepEqual(shown(), [false, false, false, true, false]);
-	});
-
-	it("Everything brings every row back", () => {
-		const { section, shown } = fixture();
-		applyShowMode(section, "problems");
-		applyShowMode(section, "everything");
+		applyHandsFree(section, false);
 		assert.deepEqual(shown(), [true, true, true, true, true]);
 	});
 
 	it("filters only the named conversation", () => {
 		fixture();
-		applyShowModeTo(document, "c1", "conversation");
+		applyHandsFreeTo(document, "c1", true);
 		const other = document.querySelector('[data-row-key="u2"]') as HTMLElement;
 		assert.equal(other.style.display, "");
 	});

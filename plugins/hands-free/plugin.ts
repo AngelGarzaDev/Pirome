@@ -2,4 +2,4 @@
 // name; the folder name and plugin.json "name" must match it.
 import { plugin } from "@earendil-works/pi-roam/v1";
 
-export const voicePlugin = plugin("angel.voice");
+export const handsFreePlugin = plugin("angel.hands-free");

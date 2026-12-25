@@ -1,6 +1,6 @@
 import { method, obj, str } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
-import { voicePlugin } from "./plugin.ts";
+import { handsFreePlugin } from "./plugin.ts";
 
 // The settings shape. The key is stored only as an environment reference
 // (for example "$MY_SPEECH_KEY"); the secret itself never lives here.
@@ -16,7 +16,7 @@ export const SpeechSettings = obj({
 // One configuration thing holds the service settings. Its state mirrors the
 // settings so the settings page reads them as fields, and the manage tick
 // (people only) carries the setter.
-export const SpeechKind = voicePlugin.thing("speech", {
+export const SpeechKind = handsFreePlugin.thing("speech", {
 	version: 1,
 	seed: { name: "Speech", input: {} },
 	input: obj({}),

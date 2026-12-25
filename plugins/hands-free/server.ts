@@ -1,7 +1,7 @@
 import { contribute, defineFacet, method, str } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpResponse, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SpeechKind, SpeechSettings } from "./contract.ts";
-import { voicePlugin } from "./plugin.ts";
+import { handsFreePlugin } from "./plugin.ts";
 import {
 	buildSpeakRequest,
 	buildTranscribeRequest,
@@ -11,7 +11,7 @@ import {
 	type SpeechSettingsValue,
 } from "./speech-client.ts";
 
-const SettingsDoc = voicePlugin.document("settings", {
+const SettingsDoc = handsFreePlugin.document("settings", {
 	schema: SpeechSettings,
 	version: 1,
 	initial: () => ({ ...DEFAULT_SETTINGS }),
@@ -19,7 +19,7 @@ const SettingsDoc = voicePlugin.document("settings", {
 	checkpointWhen: () => true,
 });
 
-const VoiceStore = voicePlugin.local("store", {
+const VoiceStore = handsFreePlugin.local("store", {
 	version: 1,
 	params: {},
 	members: {
@@ -195,22 +195,22 @@ export default defineFacet((host) => {
 		},
 	});
 
-	contribute(host, voicePlugin.id("transcribe"), (self) => {
+	contribute(host, handsFreePlugin.id("transcribe"), (self) => {
 		const speech = self.get(VoiceStore, {});
 		self.contribute(Http, {
 			routes: {
-				[`POST ${voicePlugin.route("transcribe")}`]: {
+				[`POST ${handsFreePlugin.route("transcribe")}`]: {
 					handler: (request, ctx) => transcribe(request, speech, ctx),
 				},
 			},
 		});
 	});
 
-	contribute(host, voicePlugin.id("speak"), (self) => {
+	contribute(host, handsFreePlugin.id("speak"), (self) => {
 		const speech = self.get(VoiceStore, {});
 		self.contribute(Http, {
 			routes: {
-				[`POST ${voicePlugin.route("speak")}`]: {
+				[`POST ${handsFreePlugin.route("speak")}`]: {
 					handler: (request, ctx) => speak(request, speech, ctx),
 				},
 			},
