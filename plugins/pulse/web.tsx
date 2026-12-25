@@ -159,7 +159,13 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>): voi
 			frame = 0;
 			clearPulseAnnotation();
 			for (const id of ids) {
-				document.querySelector(`[data-coding-row="${id}"]`)?.parentElement?.classList.add(PULSE_CLASS);
+				// The row container holding the status mark (the link's own parent is only the name's cell;
+				// the mark stands at the row's end, outside it): climb until the mark is inside.
+				let el: HTMLElement | null = document.querySelector(`[data-coding-row="${id}"]`)?.parentElement ?? null;
+				for (let depth = 0; el !== null && depth < 8 && el.querySelector("[data-session-mark]") === null; depth++) {
+					el = el.parentElement;
+				}
+				el?.classList.add(PULSE_CLASS);
 			}
 			const current = currentSessionId();
 			if (current !== undefined && ids.has(current)) {
