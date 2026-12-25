@@ -30,24 +30,3 @@
 .error {
 	font-size: 0.8em;
 }
-
-.form {
-	display: grid;
-	gap: 0.75rem;
-	max-width: 32rem;
-}
-
-.field {
-	display: flex;
-	flex-direction: column;
-	gap: 0.25rem;
-}
-
-.field input {
-	font: inherit;
-	padding: 0.35rem 0.5rem;
-}
-
-.help {
-	font-size: 0.85em;
-}

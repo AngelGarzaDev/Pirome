@@ -4,6 +4,9 @@
 
 - Renamed `angel.hands-free` → `pirome.hands-free`. The seeded Speech settings thing starts empty under
   the new name; re-enter them under Settings → Speech once. The browser mode key changes with the name.
+- The Speech settings face rebuilt in Roam's settings pattern: Elanor Field/Input rows, one field saved
+  on blur by itself (`setSettings` now takes only the fields given), values shown to readers without
+  Manage, texts in the catalog. The raw HTML form, bespoke CSS and all-at-once Save button are gone.
 
 ## [0.1.0]
 
