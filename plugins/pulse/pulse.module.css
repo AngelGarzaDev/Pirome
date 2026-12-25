@@ -24,14 +24,13 @@
 	animation: none;
 }
 
+/* A light on and off: opacity only, no growth — the mark stays put and blinks. */
 @keyframes pulseGlow {
 	0%,
 	100% {
-		transform: scale(1);
-		opacity: 0.45;
+		opacity: 0.2;
 	}
 	50% {
-		transform: scale(1.28);
 		opacity: 1;
 	}
 }
