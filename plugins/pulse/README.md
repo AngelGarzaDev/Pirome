@@ -8,9 +8,9 @@ you even when you're looking elsewhere.
 
 - **Blocked sessions pulse.** In the coding rail, a blocked session's whole icon pulses and its mark rings
   instead of spinning a comet: working is still the comet, waiting is the pulse, failed stays failure.
-- **Toasts by the Inbox.** When a session becomes blocked — or, if you turn it on, finishes with an unseen
-  answer — a toast appears at the rail's foot, by the Inbox button, naming the session and what it needs,
-  with Open. Ignored, it shrinks away into the Inbox's corner after ten seconds; nothing is lost, since the
+- **Toasts.** When a session becomes blocked — or, if you turn it on, finishes with an unseen answer —
+  a toast appears at the window's bottom (the commands plugin's failure-notice column), naming the session
+  and what it needs, with Open. Ignored, it shrinks away after ten seconds; nothing is lost, since the
   Inbox count and the pulsing icon keep saying it.
 - **Browser notifications (opt-in).** While the tab is hidden or unfocused, the same arrival also arrives as
   a browser notification; clicking it opens the session. While the tab is hidden, its title carries the
@@ -34,7 +34,7 @@ Per-person preferences (`angel.pulse.*`), on by default only where they can't su
 
 Page-only, following the shipped patterns: a `pageHold` watcher over the person's `RequestInbox` (revision +
 actionable page, the coding Inbox's own hold), a rail section diffing rail rows for finishes, Elanor `Notice`
-toasts (the commands plugin's failure notices, moved to the Inbox's corner), a `SessionMark` token
+toasts (the commands plugin's failure notices, in their own bottom column), a `SessionMark` token
 replacement that pulses unread marks, and the preferences plugin for settings. No kind, no store, no server
 routine: alerts are computed live on the page from state Roam already publishes, and the Inbox remains the
 durable record.
