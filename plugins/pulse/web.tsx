@@ -124,8 +124,12 @@ function PulseHold() {
 /** The class the blocked annotation paints on a rail row (and the current session's header mark). */
 const PULSE_CLASS = "angel-pulse-blocked";
 
-/** The pulse itself, as plain CSS (the annotation's target elements are the coding app's, not ours to class). */
-const PULSE_CSS = `@keyframes angelPulseGlow { 0%, 100% { transform: scale(1); opacity: 0.7; } 50% { transform: scale(1.18); opacity: 1; } } .${PULSE_CLASS} svg { animation: angelPulseGlow 1.6s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .${PULSE_CLASS} svg { animation: none; } }`;
+/**
+ * The pulse itself, as plain CSS (the annotation's target elements are the coding app's, not ours to class):
+ * inside a blocked row the mark's own spin stops and the whole svg pulses instead — `!important` because the
+ * comet's stylesheet sets its animation on the same elements and stylesheet order is not ours to rely on.
+ */
+const PULSE_CSS = `@keyframes angelPulseGlow { 0%, 100% { transform: scale(1); opacity: 0.45; } 50% { transform: scale(1.28); opacity: 1; } } .${PULSE_CLASS} svg { animation: angelPulseGlow 1.4s ease-in-out infinite !important; } .${PULSE_CLASS} svg * { animation: none !important; } @media (prefers-reduced-motion: reduce) { .${PULSE_CLASS} svg { animation: none !important; } }`;
 
 /** The session the address shows now (its `/w/<id>` piece), where it has one. */
 function currentSessionId(): string | undefined {
