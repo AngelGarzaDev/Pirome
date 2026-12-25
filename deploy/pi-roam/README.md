@@ -10,7 +10,7 @@ default — that LAN address is plain, unencrypted `http://` (see the
 security warning there).
 
 If this machine already runs **Nginx Proxy Manager** with SSL (ports 80/443
-taken), use `compose.npm.yaml` instead — your proxy becomes the front door
+taken), use `compose.prod-npm.yaml` instead — your proxy becomes the front door
 and there is no Caddy front door (a small Caddy process still runs
 inside Pi Roam's own container as the LAN proxy, alongside a tiny TCP
 forwarder for NPM — one container in total). See "Using Nginx Proxy Manager instead" below;
@@ -36,9 +36,74 @@ make that workable, both automatically:
   the LAN address (below), so you can sign in from your own computer. A
   sign-in token is still required there, same as everywhere else.
 
+## Quickstart (new install: nothing to set up)
+
+New to Pirome — or just trying it out? Use `compose.quickstart.yaml`
+instead of the variants below:
+
+```sh
+cd deploy/pi-roam
+docker compose -f compose.quickstart.yaml up -d --build
+```
+
+That is the whole setup: no domain, no DNS, no host folder to create
+or `chown`, and no `.env` needed for the first start. Quickstart is
+the single-container shape (Pi Roam plus its embedded proxy,
+supervised together) with two deliberate differences from the
+variants below:
+
+- **Data in a Docker named volume** (`pi_roam_quickstart_data`),
+  created by Compose on first start and seeded with the image's
+  uid-1000-owned `/data` — so there is no
+  `sudo mkdir`/`chown` step and no `PI_ROAM_HOST_DIR` to set. The
+  volume survives `docker compose down` and rebuilds. Back it up as
+  a `tar` archive (see "Quickstart backups" under Backups below) —
+  it is Docker-managed storage, not a plain host folder.
+- **Loopback only.** The one published door is the ladder on this
+  machine (`http://127.0.0.1:8799`): do the first sign-in there (see
+  "Quickstart first sign-in" below), then add your domain in
+  Settings → Public address. There is no LAN address and no
+  front-door domain in this variant — when you want those, move to
+  the Caddy or NPM variant below and migrate deliberately (Backups).
+
+> **Production note:** the owner's production Pi follows
+> `compose.prod-npm.yaml` — that file is the production configuration.
+> Quickstart is a *separate, fresh* Pi with its own volume: starting
+> it on the production machine does **not** continue production,
+> and production's data (in its `PI_ROAM_HOST_DIR` host folder) is
+> untouched by it. Don't point quickstart at production, and don't
+> "upgrade" production by swapping in this file.
+
+### Quickstart first sign-in
+
+Same ladder ritual as the variants below, minus the domain steps:
+
+1. `docker compose -f compose.quickstart.yaml logs pi-roam` — copy the
+   one-time owner link from the start-up line. Treat it like a
+   password.
+2. Open it **on this machine** (`http://127.0.0.1:8799` in a browser
+   on the server, or an SSH tunnel:
+   `ssh -L 8799:127.0.0.1:8799 your-server`, then open the link
+   locally). If it has expired, restart the stack to print a fresh
+   one: `docker compose -f compose.quickstart.yaml restart`
+   (safe alone — one container is the whole quickstart).
+3. Sign in, add your model providers in the UI as usual. (No API
+   keys go in any file here — Pi Roam keeps them encrypted in its
+   volume.)
+4. To reach it from other devices, add your domain under
+   **Settings → Public address** — or move to the Caddy/NPM variant
+   below for a front door (a migration, see Backups: quickstart data
+   does not follow automatically).
+
 ## Using Nginx Proxy Manager instead (ports 80/443 already taken)
 
-Skip the Caddy front door with the bundled variant file `compose.npm.yaml`. Your
+> **Production note:** this file — `compose.prod-npm.yaml` — is the one the
+> owner's production Pi follows. Treat changes to it as production
+> changes. (The quickstart file above is separate and is not
+> production.)
+
+
+Skip the Caddy front door with the bundled variant file `compose.prod-npm.yaml`. Your
 NPM keeps doing HTTPS; Pi Roam's single container also runs one small TCP
 forwarder so NPM can reach it (Pi Roam itself still only listens on its
 own loopback; the embedded forwarder is NPM's door, and an embedded LAN
@@ -50,7 +115,7 @@ is the same `PI_ROAM_HOST_DIR/pi-roam` in both variants, so if you ever
 switch files, your Pi Roam data carries over — but stop one variant before
 starting the other, and never run both at once: stop the old one with its
 own file first
-(`docker compose -f compose.yaml down` or `-f compose.npm.yaml down`) and
+(`docker compose -f compose.yaml down` or `-f compose.prod-npm.yaml down`) and
 check `ps -a` shows no orphaned sidecar before starting the other.
 
 1. **Give NPM and Pi Roam a private meeting network.** Pi Roam joins a
@@ -65,7 +130,7 @@ check `ps -a` shows no orphaned sidecar before starting the other.
    `.env`/Dockhand's env editor. You attach NPM to it right after the
    first start (step 2). Find your NPM container's name in your Docker
    UI, or attach it in Dockhand's Networks settings. (In Dockhand,
-   "Deploy from Git" with compose path `deploy/pi-roam/compose.npm.yaml`
+   "Deploy from Git" with compose path `deploy/pi-roam/compose.prod-npm.yaml`
    works exactly like the Caddy one; no domain variable is needed for
    this variant.)
    (Already created a `pi-roam-npm` network by hand from an earlier
@@ -76,7 +141,7 @@ check `ps -a` shows no orphaned sidecar before starting the other.
    Keeping the old setting makes Compose refuse the hand-created
    network. Advanced only: to deliberately use an existing network such
    as NPM's shared one, add `external: true` under `networks: pi:` in
-   your local copy of `compose.npm.yaml` and set `NPM_NETWORK` to that
+   your local copy of `compose.prod-npm.yaml` and set `NPM_NETWORK` to that
    network's name — the warning above applies.) You do need
    `PI_ROAM_HOST_DIR` set too (same env place). And before starting,
    create its folder on the host — Dockhand's panel only sets the
@@ -87,7 +152,7 @@ check `ps -a` shows no orphaned sidecar before starting the other.
    sudo chown -R 1000:1000 /srv/pi-roam/pi-roam
    sudo chmod 0700 /srv/pi-roam/pi-roam
    ```
-2. **Start it, then attach NPM:** `docker compose -f compose.npm.yaml up -d --build`
+2. **Start it, then attach NPM:** `docker compose -f compose.prod-npm.yaml up -d --build`
    — this creates the `pi-roam` network (or your `NPM_NETWORK` name).
    Then attach NPM to it:
 
@@ -212,7 +277,7 @@ docker compose up -d --build
 
 That one command builds the Pi Roam image (pinned Node 26.15.1 + Pi Roam
 1.11.0) and starts all containers (in the Nginx Proxy Manager variant use
-`-f compose.npm.yaml` — one container). They come back after reboots on their own.
+`-f compose.prod-npm.yaml` — one container). They come back after reboots on their own.
 
 ## First sign-in
 
@@ -255,7 +320,7 @@ choices).
 ## Day to day
 
 *(Commands below are written for the Caddy variant. In the Nginx Proxy
-Manager variant, use `docker compose -f compose.npm.yaml …` in place of
+Manager variant, use `docker compose -f compose.prod-npm.yaml …` in place of
 every `docker compose …` — and note the restart warning below applies
 only to the Caddy variant: the NPM variant is a single container whose
 forwarder and LAN proxy live inside it, so restarting `pi-roam` alone
@@ -283,7 +348,7 @@ there is safe and complete.)*
 > forwarder and LAN proxy run inside the single `pi-roam` container
 > (embedded, supervised by its entrypoint), so restarting or recreating
 > that one container always recreates everything together — use its
-> Start/Restart button or `docker compose -f compose.npm.yaml restart`
+> Start/Restart button or `docker compose -f compose.prod-npm.yaml restart`
 > freely. (That variant used to run them as separate namespace-sharing
 > containers; the stranding failure is exactly why it no longer does.)
 
@@ -337,6 +402,55 @@ remove the old volume (`docker volume rm pi_roam_data`). Same trick,
 optionally, for Caddy: copy `pi_roam_caddy_data` → `caddy-data/` and
 `pi_roam_caddy_config` → `caddy-config/` (no `chown` — Caddy runs as
 root); skip it and Caddy simply fetches a fresh certificate.
+
+### Quickstart backups (`pi_roam_quickstart_data` volume)
+
+Quickstart's data is a Docker named volume, not a host folder, so
+back it up as a `tar` archive through a throwaway container using the
+image you already built (no extra downloads). It contains the same
+`pi/`, `home/`, `runtime/` and hidden `.pi.secrets-key-…` folders as
+the table below — the vault keys included; a backup without them
+cannot restore your sign-ins:
+
+```sh
+cd deploy/pi-roam
+docker compose -f compose.quickstart.yaml down   # stop first: files copied between writes
+mkdir -p backups
+docker run --rm -v pi_roam_quickstart_data:/data:ro -v "$PWD/backups:/backup" \
+  pi-roam:1.11.0 tar -czf /backup/pi_roam_quickstart_data.tar.gz -C /data .
+# restart when ready: docker compose -f compose.quickstart.yaml up -d
+```
+
+(Use your `PI_ROAM_VERSION` for the image tag if you changed it, and
+run the helper as the image's own user — no `--user` flag — so
+restored files stay owned by uid 1000.)
+
+To restore, with the quickstart stack stopped, unpack into the volume
+(Compose creates it empty on first start if absent; if a Pi already
+ran there and you are replacing it, remove and recreate the volume
+first — `tar` over the top does not delete files the backup lacks):
+
+```sh
+docker run --rm -v pi_roam_quickstart_data:/data -v "$PWD/backups:/backup:ro" \
+  pi-roam:1.11.0 tar -xzf /backup/pi_roam_quickstart_data.tar.gz -C /data
+```
+
+Verify the hidden `.pi.secrets-key-…` folders sit beside `pi/`
+(`tar -tzf backups/pi_roam_quickstart_data.tar.gz | head`), then
+start and check your sign-ins. Encrypt backups — they contain your
+sign-ins and secrets. Deleting the whole volume on purpose
+(`docker volume rm pi_roam_quickstart_data`, stack stopped) is the
+clean reset for a quickstart Pi, and loses everything.
+
+Moving a quickstart Pi into the Caddy or NPM variant (or the reverse)
+is the same tar-into-place trick across the two storages: unpack the
+quickstart archive into the variant's `pi-roam` host folder (as root
+so ownership lands on uid 1000: extract, then
+`sudo chown -R 1000:1000 <PI_ROAM_HOST_DIR>/pi-roam`), or copy a host
+folder's contents into the volume with a root helper
+(`docker run --rm --user root -v pi_roam_quickstart_data:/data -v <folder>:/src:ro pi-roam:1.11.0 cp -a /src/. /data/`).
+Either way: stack stopped, hidden folders included, sign-ins checked
+before the old copy is removed.
 
 ## What's in the folder (`$PI_ROAM_HOST_DIR/pi-roam` mounted at `/data`)
 
@@ -465,7 +579,7 @@ root); skip it and Caddy simply fetches a fresh certificate.
 - **Owner link expired** — restart the stack (in the Caddy variant,
   **all** containers together; in the NPM variant, the single `pi-roam`
   container is the whole stack); the start-up log line prints a fresh one:
-  `docker compose restart`, then `docker compose logs pi-roam` (add `-f compose.npm.yaml` in the NPM variant).
+  `docker compose restart`, then `docker compose logs pi-roam` (add `-f compose.prod-npm.yaml` in the NPM variant).
 - **Site dead, all containers "running" (Caddy variant)** — Caddy was
   stranded by a pi-roam-only restart (see the warning under Day to day):
   `docker compose restart` (all, with the variant's own `-f` file). The
@@ -494,7 +608,7 @@ root); skip it and Caddy simply fetches a fresh certificate.
   Docker restarts all three together, so no separate forwarder container
   exists to start any more (Start/Restart on `pi-roam` alone is safe and
   complete). If the site is still dead with the container running, check
-  `docker compose -f compose.npm.yaml logs pi-roam` — startup errors from
+  `docker compose -f compose.prod-npm.yaml logs pi-roam` — startup errors from
   all three processes land there (Docker prefixes them all with the one
   container name).
 - **Pi Roam healthy but NPM says 502 (NPM variant)** — first check NPM is
@@ -532,7 +646,8 @@ root); skip it and Caddy simply fetches a fresh certificate.
 | File | Purpose |
 | --- | --- |
 | `compose.yaml` | Default stack: Pi Roam + Caddy in its network space, bind mounts under `PI_ROAM_HOST_DIR`, hardening, health checks |
-| `compose.npm.yaml` | Nginx Proxy Manager variant: single Pi Roam container with embedded TCP forwarder (NPM door) + LAN proxy (LAN door) on the dedicated `pi-roam` network — no Caddy front door, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
+| `compose.quickstart.yaml` | New installs: single Pi Roam container (embedded proxy), loopback ladder only, data in the `pi_roam_quickstart_data` named volume — nothing to configure first. Separate data from production (`compose.prod-npm.yaml`) |
+| `compose.prod-npm.yaml` | Nginx Proxy Manager variant: single Pi Roam container with embedded TCP forwarder (NPM door) + LAN proxy (LAN door) on the dedicated `pi-roam` network — no Caddy front door, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
 | `Dockerfile` | Pi Roam image (pinned Node + pinned Pi Roam + runtime tools; in the NPM variant also the embedded socat forwarder and copied Caddy binary) |
 | `entrypoint.sh` | First-start folder/seed creation; starts `pi-roam server` in the foreground on loopback (and, with `PI_ROAM_SIDECARS=1` in the NPM variant, supervises the embedded forwarder + LAN proxy alongside it) |
 | `Caddyfile` | Your domain → HTTPS → Pi Roam, plus the localhost ladder |

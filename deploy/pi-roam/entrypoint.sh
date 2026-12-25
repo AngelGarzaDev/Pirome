@@ -5,7 +5,7 @@
 # main process. Pi Roam 1.11.0 listens on 127.0.0.1 only (this release has no
 # --host option), by design here: in compose.yaml a Caddy sidecar shares this
 # container's network namespace and proxies to it over loopback; in
-# compose.npm.yaml the forwarder and LAN proxy run inside this container as
+# compose.prod-npm.yaml the forwarder and LAN proxy run inside this container as
 # supervised children (PI_ROAM_SIDECARS=1, below) and dial it over loopback.
 # Only those proxies can reach Pi Roam; no other container or host port can.
 #
@@ -65,7 +65,7 @@ if [ "$#" -eq 0 ] || [ "$1" = "server" ]; then
     # restarts the whole container (restart: unless-stopped restarts on any
     # spontaneous exit). Caddy's XDG homes are scoped to the Caddy process
     # alone (below) — Pi and session tools keep their usual XDG resolution
-    # under $HOME on the bind mount.
+    # under $HOME in the data mount.
     #
     # Shutdown protocol (both paths): TERM everyone, poll a bounded grace
     # (about 20 seconds, inside compose stop_grace_period 30s), then KILL

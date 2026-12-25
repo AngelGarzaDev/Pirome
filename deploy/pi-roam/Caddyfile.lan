@@ -15,7 +15,7 @@
 # and from the forwarder's 8797: listeners cannot share one). Published on
 # all of the host's IPv4 interfaces by default (LAN/VPN/WAN alike) as
 # http://<server-LAN-IP>:<PI_ROAM_PORT> (see
-# compose.npm.yaml), so LAN browsers reach Pi Roam directly — no domain
+# compose.prod-npm.yaml), so LAN browsers reach Pi Roam directly — no domain
 # needed. It forwards to Pi Roam over loopback as a plain localhost
 # request, which Pi Roam admits before any domain is added. Sign-in
 # tokens are still required for everything; this changes who is
@@ -51,7 +51,7 @@
 		# arrives here as plain http carrying the domain as Host).
 		# Same host only; the nonce and the rest of the policy
 		# are untouched. The published host port is always
-		# PI_ROAM_PORT (see compose.npm.yaml).
+		# PI_ROAM_PORT (see compose.prod-npm.yaml).
 		header_down Content-Security-Policy "http://127\.0\.0\.1:\d+" "http://{http.request.host}:{$PI_ROAM_PORT:8799} https://{http.request.host} http://{http.request.host}"
 		header_down Content-Security-Policy "ws://127\.0\.0\.1:\d+" "ws://{http.request.host}:{$PI_ROAM_PORT:8799} wss://{http.request.host} ws://{http.request.host}"
 		header_down Content-Security-Policy "127\.0\.0\.1:\d+" "{http.request.host}:{$PI_ROAM_PORT:8799}"

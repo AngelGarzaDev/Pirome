@@ -1,0 +1,111 @@
+# Pi Roam — quickstart variant (Pi Roam 1.11.0).
+#
+# NEW INSTALLS: the low-friction way in. One container (Pi Roam plus its
+# embedded LAN proxy, supervised by the entrypoint — the same single-
+# container shape as compose.prod-npm.yaml), loopback-only, and nothing to
+# configure before the first start:
+#
+#   docker compose -f compose.quickstart.yaml up -d --build
+#
+# then open http://127.0.0.1:8799 on this machine and use the owner link
+# from the logs (see README.md, "Quickstart first sign-in").
+#
+# PRODUCTION NOTE: the owner's production Pi follows compose.prod-npm.yaml —
+# that file is the production configuration and is not this one. This
+# quickstart file has its OWN data (the pi_roam_quickstart_data named
+# volume below), separate from production's bind-mounted host folder:
+# starting it on the production machine creates a fresh, separate Pi,
+# it does not continue production. When production moves, it moves by
+# migrating data deliberately (README.md, Backups), never by accident
+# of pointing this file at the same folder.
+#
+# Why named volume, when the other variants bind-mount a host folder?
+# First-start friction: a bind mount needs an absolute host folder
+# created and chown'd to uid 1000 before `up`, each a common failure.
+# Docker creates this volume on first start, seeded with the image's
+# uid-1000-owned /data, so the container can write immediately — no
+# sudo, no PI_ROAM_HOST_DIR, no .env at all for the first start. The
+# volume survives `docker compose down` and rebuilds; it is not a
+# plain host folder, so back it up with the tar commands in README.md.
+name: pi-roam-quickstart
+
+services:
+  pi-roam:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Exact release, overridable in .env for upgrades/rollbacks.
+        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.11.0}
+    image: pi-roam:${PI_ROAM_VERSION:-1.11.0}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      # Pi Roam's listen port inside the container. The embedded LAN
+      # proxy dials the same number; change it only if 8799 is taken on
+      # the host, and change it in .env alone — everything derives.
+      PI_ROAM_PORT: ${PI_ROAM_PORT:-8799}
+      # Embedded sidecars (entrypoint-supervised, as in the NPM
+      # variant): the LAN proxy (Caddy, in-container port 8800) is the
+      # loopback ladder below; the forwarder (8797) is part of the same
+      # supervised shape but is published nowhere in this variant.
+      PI_ROAM_SIDECARS: "1"
+    ports:
+      # The ladder / first-sign-in door: bound to this machine's
+      # loopback ONLY (never the LAN — that is the NPM variant's
+      # published-by-default door, with its plain-http warning). The
+      # host port deliberately matches Pi Roam's internal port; the
+      # LAN proxy itself listens on 8800 inside the container.
+      - "127.0.0.1:${PI_ROAM_PORT:-8799}:8800/tcp"
+    volumes:
+      # All Pi Roam data, vault keys included (see Dockerfile), in the
+      # Docker named volume pi_roam_quickstart_data (declared below).
+      - pi-data:/data
+    tmpfs:
+      # Writable scratch for session tools, and the embedded Caddy
+      # proxy's data/config homes (the entrypoint points XDG at /tmp);
+      # the root filesystem stays read-only.
+      - /tmp:size=1g
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    cap_add:
+      # As in the NPM variant: the embedded Caddy binary may carry a
+      # NET_BIND_SERVICE file capability; without this allowance exec
+      # would fail there. Unused if the binary has no file capability.
+      - NET_BIND_SERVICE
+    pids_limit: 2048
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    healthcheck:
+      # Inside the container: a loopback request Pi Roam admits, plus
+      # bare TCP connects to the embedded forwarder (8797) and LAN
+      # proxy (8800), so a wedged-but-alive helper shows unhealthy.
+      test:
+        - CMD
+        - node
+        - -e
+        - "const net=require('net');const tcp=p=>new Promise(r=>{const s=net.connect(p,'127.0.0.1');s.setTimeout(2000,()=>{s.destroy();r(false)});s.on('connect',()=>{s.end();r(true)});s.on('error',()=>r(false))});(async()=>{const a=await tcp(8797),b=await tcp(8800);let c=false;try{c=(await fetch('http://127.0.0.1:${PI_ROAM_PORT:-8799}/')).status<503}catch(e){}process.exit(a&&b&&c?0:1)})()"
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 240s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # No `networks:`: nothing else needs to reach this container. The
+    # embedded forwarder answers only inside this container's own
+    # network space, and the only published port is the loopback ladder.
+
+# The quickstart's state: one named volume Docker creates on first
+# start, under the explicit name below (not project-prefixed, so it is
+# the same volume whatever the project is called). `docker compose
+# down` never removes it; deleting it (`docker volume rm
+# pi_roam_quickstart_data`, stack stopped) resets this quickstart Pi.
+volumes:
+  pi-data:
+    name: pi_roam_quickstart_data

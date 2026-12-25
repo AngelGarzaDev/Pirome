@@ -36,7 +36,9 @@ ENV PI_ROAM_ROOT=/data \
     XDG_RUNTIME_DIR=/data/runtime \
     SHELL=/bin/bash
 
-# Everything Pi Roam persists lives under /data (one bind-mounted folder):
+# Everything Pi Roam persists lives under /data (mounted storage: a
+# bind-mounted host folder in compose.yaml / compose.prod-npm.yaml, a Docker
+# named volume in compose.quickstart.yaml):
 #   pi/                       its --dir directory: pi.json, plugins/, stores, logs/, cache/
 #   .pi.secrets-key-*/        the secrets-vault keys. Pi Roam puts these BESIDE its data
 #                             directory, so keeping pi/ nested inside /data is what
@@ -44,13 +46,16 @@ ENV PI_ROAM_ROOT=/data \
 #   home/                     $HOME: ~/.config/pi/AGENTS.md etc., and the default folder
 #                             a session works in
 #   runtime/                  XDG_RUNTIME_DIR (short local-socket links)
-# A bind mount does not inherit this: the host folder mounted at /data
-# must already exist owned by node (uid 1000) or Pi Roam cannot write —
-# the one host-side mkdir/chown, documented in README.md.
+# A Docker named volume (the quickstart variant) inherits this
+# ownership and mode when Compose first creates it, so uid 1000 (node)
+# can write with no host-side folder to create or chown first. A bind
+# mount does not inherit it: the host folder mounted at /data must
+# already exist owned by node (uid 1000) — the one host-side
+# mkdir/chown, documented in README.md.
 #
 # Pi Roam 1.11.0 listens on 127.0.0.1 inside the container (no --host option in
 # this release). In compose.yaml a Caddy sidecar shares this container's
-# network namespace and proxies over loopback. In compose.npm.yaml the
+# network namespace and proxies over loopback. In compose.prod-npm.yaml the
 # forwarder and LAN proxy run INSIDE this container as entrypoint-supervised
 # children (PI_ROAM_SIDECARS=1): one container recreates atomically, so a
 # restart can never strand them in a dead network namespace.

@@ -16,10 +16,11 @@ import {
 	useMe,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
+import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type PreferenceControlProps, preferenceView, usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useRef, useState } from "react";
-import { applyBlocked, dismissPulse, type PulseEvent, usePulse } from "./alerts.ts";
+import { applyBlocked, dismissPulse, focusedSession, type PulseEvent, usePulse } from "./alerts.ts";
 import { BlockedPref, BrowserPref, FinishedPref, ToastsPref } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./pulse.module.css";
@@ -46,13 +47,9 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 });
 
-/** Whether the address shows session `session` now (its `/w/<id>` piece). */
-export function isCurrentSession(session: SessionId): boolean {
-	return currentSessionId() === session;
-}
-
 /** Pulse's page hold: watches the person's actionable requests, toasts arrivals, counts them in the hidden tab's title, and notifies through the browser when allowed. */
 function PulseHold() {
+	const focused = focusedSession(useRoute());
 	const links = useLinks();
 	const me = useMe();
 	const person = me?.kind === "person" ? me.person : undefined;
@@ -94,7 +91,7 @@ function PulseHold() {
 		for (const event of events) {
 			if (notified.current.has(event.id)) continue;
 			notified.current.add(event.id);
-			if (isCurrentSession(event.session)) continue;
+			if (event.session === focused) continue;
 			if (!document.hidden && document.hasFocus()) continue;
 			try {
 				const note = new Notification(
@@ -111,10 +108,10 @@ function PulseHold() {
 				// No notification surface here (insecure context, an odd browser): the toast and the pulse still say it.
 			}
 		}
-	}, [events, browserPref, t, links]);
+	}, [events, browserPref, t, links, focused]);
 
 	useWaitingTitle(blockedPref ? state.blocked.size : 0);
-	useBlockedAnnotation(blockedPref, state.blocked);
+	useBlockedAnnotation(blockedPref, state.blocked, focused);
 	return <Toasts />;
 }
 
@@ -124,12 +121,6 @@ function PulseHold() {
  * (`style-src 'self'`), which is why the rules live in the stylesheet and only the class is painted.
  */
 const PULSE_CLASS = styles.blocked;
-
-/** The session the address shows now (its `/w/<id>` piece), where it has one. */
-function currentSessionId(): string | undefined {
-	const at = location.pathname.indexOf("/w/");
-	return at < 0 ? undefined : location.pathname.slice(at + 3).split("/")[0];
-}
 
 function clearPulseAnnotation(): void {
 	document.querySelectorAll(`.${PULSE_CLASS}`).forEach((el) => {
@@ -144,7 +135,7 @@ function clearPulseAnnotation(): void {
  * annotating the row element the rail already stamps with `data-coding-row` is the contained fallback. A
  * mutation observer reapplies it as rows mount and unmount; class changes alone never retrigger it.
  */
-function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>): void {
+function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>, focused: SessionId | undefined): void {
 	const key = [...blocked].sort().join(",");
 	useEffect(() => {
 		if (!on) {
@@ -165,8 +156,7 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>): voi
 				}
 				el?.classList.add(PULSE_CLASS);
 			}
-			const current = currentSessionId();
-			if (current !== undefined && ids.has(current)) {
+			if (focused !== undefined && ids.has(focused)) {
 				document.querySelectorAll("[data-session-mark]").forEach((el) => {
 					el.classList.add(PULSE_CLASS);
 				});
@@ -183,7 +173,7 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>): voi
 			if (frame !== 0) cancelAnimationFrame(frame);
 			clearPulseAnnotation();
 		};
-	}, [on, key]);
+	}, [on, key, focused]);
 }
 
 /** While the tab is hidden with sessions blocked on the person, its title carries the count; restored when it clears or shows. */
@@ -212,16 +202,30 @@ const SHOWN_MS = 10_000;
 /** The shrink's length: long enough to follow, short enough not to linger. */
 const SHRINK_MS = 450;
 
-/** The alert toasts: the newest few, at the window's bottom (the commands plugin's failure-notice column), shrinking away when ignored. */
+/**
+ * The alert toasts: the newest few, at the window's bottom (the commands plugin's failure-notice column),
+ * shrinking away when ignored. An alert for the session the person is focused on now never shows — its
+ * request or answer is already in front of them in that chat — and is dismissed rather than merely
+ * filtered, so it cannot surface later when they navigate away. The Inbox and the rail pulse still say
+ * it needs them.
+ */
 function Toasts() {
 	const [blockedPref] = usePreference(BlockedPref);
 	const [finishedPref] = usePreference(FinishedPref);
 	const [toastsPref] = usePreference(ToastsPref);
 	const state = usePulse();
 	const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+	const focused = focusedSession(useRoute());
+	const events = state.events;
+	useEffect(() => {
+		if (focused === undefined) return;
+		for (const event of events) {
+			if (event.session === focused) dismissPulse(event.id);
+		}
+	}, [events, focused]);
 	if (!toastsPref) return null;
-	const shown = state.events
-		.filter((event) => (event.kind === "blocked" ? blockedPref : finishedPref) && !isCurrentSession(event.session))
+	const shown = events
+		.filter((event) => (event.kind === "blocked" ? blockedPref : finishedPref) && event.session !== focused)
 		.slice(-3);
 	if (shown.length === 0) return null;
 	const leave = (id: string) => {

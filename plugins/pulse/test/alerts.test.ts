@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { applyBlocked, dismissPulse, finishedEvents, pulseState, type SeenRow } from "../alerts.ts";
+import { applyBlocked, dismissPulse, finishedEvents, focusedSession, pulseState, type SeenRow } from "../alerts.ts";
 
 const s1 = "s1" as SessionId;
 const s2 = "s2" as SessionId;
@@ -32,6 +32,60 @@ it("seeds silently, alerts on arrivals once, and clears on answer", () => {
 	assert.deepEqual([...pulseState().blocked], [s2]);
 	dismissPulse("r2");
 	assert.equal(pulseState().events.length, 0);
+});
+
+it("names the focused session from a workspace route, and no chat elsewhere", () => {
+	const root = "root" as SessionId;
+	// A session's canonical address carries every ancestor id before it (`/w/<root>/…/<session>`): the
+	// route's target workspace is the session, not the first segment.
+	assert.equal(
+		focusedSession({
+			kind: "target",
+			path: [root, s1],
+			target: { kind: "workspace", workspace: s1 },
+			face: { kind: "app", app: "pi.coding" as never },
+			piece: [],
+			stray: false,
+		}),
+		s1,
+	);
+	// An arrival address names its workspace the same way.
+	assert.equal(
+		focusedSession({
+			kind: "at",
+			target: { kind: "workspace", workspace: s2 },
+			face: { kind: "none" },
+			from: undefined,
+			piece: [],
+		}),
+		s2,
+	);
+	// Home and unknown routes focus no chat.
+	assert.equal(focusedSession({ kind: "home", app: undefined, piece: [] }), undefined);
+	assert.equal(focusedSession({ kind: "unknown" }), undefined);
+	// A thing seen from a session, and a session's Settings face, are not its chat.
+	assert.equal(
+		focusedSession({
+			kind: "target",
+			path: [root, s1],
+			target: { kind: "thing", workspace: s1, thing: "doc1" as never },
+			face: { kind: "none" },
+			piece: [],
+			stray: false,
+		}),
+		undefined,
+	);
+	assert.equal(
+		focusedSession({
+			kind: "target",
+			path: [root, s1],
+			target: { kind: "workspace", workspace: s1 },
+			face: { kind: "settings" },
+			piece: [],
+			stray: false,
+		}),
+		undefined,
+	);
 });
 
 it("alerts a working session that finishes with a newer answer, once", () => {
