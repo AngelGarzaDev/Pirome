@@ -47,10 +47,7 @@ export default defineFacet((_host, self) => {
 
 /** Whether the address shows session `session` now (its `/w/<id>` piece). */
 export function isCurrentSession(session: SessionId): boolean {
-	const at = location.pathname.indexOf("/w/");
-	if (at < 0) return false;
-	const id = location.pathname.slice(at + 3).split("/")[0];
-	return id === session;
+	return currentSessionId() === session;
 }
 
 /** Pulse's page hold: watches the person's actionable requests, toasts arrivals, counts them in the hidden tab's title, and notifies through the browser when allowed. */
@@ -115,7 +112,74 @@ function PulseHold() {
 	}, [events, browserPref, t]);
 
 	useWaitingTitle(blockedPref ? state.blocked.size : 0);
-	return <Toasts />;
+	useBlockedAnnotation(blockedPref, state.blocked);
+	return (
+		<>
+			{blockedPref ? <style>{PULSE_CSS}</style> : null}
+			<Toasts />
+		</>
+	);
+}
+
+/** The class the blocked annotation paints on a rail row (and the current session's header mark). */
+const PULSE_CLASS = "angel-pulse-blocked";
+
+/** The pulse itself, as plain CSS (the annotation's target elements are the coding app's, not ours to class). */
+const PULSE_CSS = `@keyframes angelPulseGlow { 0%, 100% { transform: scale(1); opacity: 0.7; } 50% { transform: scale(1.18); opacity: 1; } } .${PULSE_CLASS} svg { animation: angelPulseGlow 1.6s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .${PULSE_CLASS} svg { animation: none; } }`;
+
+/** The session the address shows now (its `/w/<id>` piece), where it has one. */
+function currentSessionId(): string | undefined {
+	const at = location.pathname.indexOf("/w/");
+	return at < 0 ? undefined : location.pathname.slice(at + 3).split("/")[0];
+}
+
+function clearPulseAnnotation(): void {
+	document.querySelectorAll(`.${PULSE_CLASS}`).forEach((el) => {
+		el.classList.remove(PULSE_CLASS);
+	});
+}
+
+/**
+ * Paints the pulse on blocked sessions' rail rows (the row element carrying the session's icon) and, while
+ * the blocked session is the one on screen, its header mark. The coding app's own rail-rows entry is the
+ * one in effect for sessions and the mark token receives no row, so no sanctioned hook can pulse the icon;
+ * annotating the row element the rail already stamps with `data-coding-row` is the contained fallback. A
+ * mutation observer reapplies it as rows mount and unmount; class changes alone never retrigger it.
+ */
+function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>): void {
+	const key = [...blocked].sort().join(",");
+	useEffect(() => {
+		if (!on) {
+			clearPulseAnnotation();
+			return;
+		}
+		const ids = new Set(key === "" ? [] : key.split(","));
+		let frame = 0;
+		const apply = () => {
+			frame = 0;
+			clearPulseAnnotation();
+			for (const id of ids) {
+				document.querySelector(`[data-coding-row="${id}"]`)?.parentElement?.classList.add(PULSE_CLASS);
+			}
+			const current = currentSessionId();
+			if (current !== undefined && ids.has(current)) {
+				document.querySelectorAll("[data-session-mark]").forEach((el) => {
+					el.classList.add(PULSE_CLASS);
+				});
+			}
+		};
+		const schedule = () => {
+			if (frame === 0) frame = requestAnimationFrame(apply);
+		};
+		schedule();
+		const observer = new MutationObserver(schedule);
+		observer.observe(document.body, { childList: true, subtree: true });
+		return () => {
+			observer.disconnect();
+			if (frame !== 0) cancelAnimationFrame(frame);
+			clearPulseAnnotation();
+		};
+	}, [on, key]);
 }
 
 /** While the tab is hidden with sessions blocked on the person, its title carries the count; restored when it clears or shows. */

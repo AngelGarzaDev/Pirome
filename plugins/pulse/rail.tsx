@@ -1,20 +1,14 @@
-// Pulse in the coding rail: a watcher section that notices runs finishing (finished/unseen alerts, off by
-// default) and the session row look — a blocked session's whole icon pulses and its mark rings instead of
-// spinning, drawn only where this plugin's rail-rows entry is the one in effect for sessions. Where the
-// coding app's own entry stands instead, the SessionMark replacement below still pulses an unread mark.
+// Pulse in the coding rail: an invisible watcher section that notices runs finishing (finished/unseen
+// alerts, off by default), and the SessionMark replacement. The blocked pulse on a rail row's icon is drawn
+// by web.tsx's annotation: the coding app's own rail-rows entry is the one in effect for sessions (the
+// registry keeps the first contribution per kind, and the mark token never receives the row), so no
+// sanctioned hook can pulse the icon itself — annotating the row element is the contained fallback.
 
-import { type SessionId, sessionOf, Workspace } from "@earendil-works/pi-roam/v1";
+import { Tooltip } from "@earendil-works/elanor-react";
+import type { FacetSelf, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type SessionSummary, messages as sessionsMessages } from "@earendil-works/pi-roam/v1/sessions";
+import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
-	AgentConversation,
-	ROOT_MAIN,
-	type SessionSummary,
-	SessionWorkspace,
-	messages as sessionsMessages,
-} from "@earendil-works/pi-roam/v1/sessions";
-import { ChatBubbleIcon, type PreHold, useMessages } from "@earendil-works/pi-roam/v1/web";
-import {
-	type CodingRailRow,
-	CodingRailRows,
 	CodingRailSections,
 	type HeldLevel,
 	type LevelAnswer,
@@ -22,100 +16,27 @@ import {
 	type RailRow,
 } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
-import { markOf, reasonOf, SessionMark, type SessionMarkProps, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { preHoldSessionComposer, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import { markOf, type SessionMarkProps } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useRef } from "react";
-import { applyFinished, finishedEvents, type Seen, type SeenRow, usePulse } from "./alerts.ts";
-import { BlockedPref, FinishedPref } from "./contract.ts";
-import { messages } from "./messages.ts";
+import { applyFinished, finishedEvents, type Seen, type SeenRow } from "./alerts.ts";
+import { FinishedPref } from "./contract.ts";
 import { pulsePlugin } from "./plugin.ts";
 import styles from "./pulse.module.css";
 
-/** The rail-row look for sessions, and the invisible watcher section: contributed by web.tsx. */
-export function contributeRail(self: import("@earendil-works/pi-roam/v1").FacetSelf): void {
+/** The invisible watcher section: contributed by web.tsx. */
+export function contributeRail(self: FacetSelf): void {
 	self.contribute(CodingRailSections, [
 		{ slot: "body", part: pulsePlugin.id("watcher"), order: 90, component: PulseSection },
 	]);
-	self.contribute(CodingRailRows, [
-		{
-			kind: SessionWorkspace.name,
-			icon: PulseIcon,
-			mark: PulseMark,
-			line: PulseLine,
-			prehold: preholdSession,
-		} satisfies CodingRailRow,
-	]);
 }
 
-/** Whether `row` is a session blocked on the person, with the blocked alerts on. */
-function useBlocked(row: RailRow): boolean {
-	const [blockedPref] = usePreference(BlockedPref);
-	const state = usePulse();
-	return blockedPref && row.kind === "workspace" && state.blocked.has(row.workspace as SessionId);
-}
-
-/** A session row's icon: the chat bubble, pulsing whole while the session is blocked on the person. */
-function PulseIcon({ row }: { readonly row: RailRow }) {
-	const blocked = useBlocked(row);
-	return blocked ? (
-		<span className={styles.pulseIcon} data-pulse-icon="">
-			<ChatBubbleIcon />
-		</span>
-	) : (
-		<ChatBubbleIcon />
-	);
-}
-
-/** A session row's mark: blocked rings instead of spinning; else the coding app's own reading (comet, dot, failure). */
-function PulseMark({ row }: { readonly row: RailRow }) {
-	const { t: waiting } = useMessages(messages);
-	const { t } = useMessages(sessionsMessages);
-	const blocked = useBlocked(row);
-	if (row.kind !== "workspace" || row.presence.kind !== "present") return null;
-	const status = markOf(row.presence);
-	if (blocked && status !== "failed") {
-		return (
-			<span
-				aria-label={waiting("markWaiting")}
-				className={styles.pulseMark}
-				data-session-mark="waiting"
-				role="img"
-			/>
-		);
-	}
-	if (status === "idle") return null;
-	if (status === "working") {
-		return (
-			<span aria-label={t("markWorking")} className={styles.markSlot} data-session-mark="working" role="img">
-				<WorkingMark working />
-			</span>
-		);
-	}
-	return <SessionMark reason={reasonOf(row.presence)} status={status} />;
-}
-
-/** A session row's end line: how long ago it was last active (the coding look's line, kept). */
-function PulseLine({ row }: { readonly row: RailRow }) {
-	if (row.kind !== "workspace" || row.presence.kind !== "present") return null;
-	return <TimeAgo at={row.presence.touchedAt} data-pulse-session-time="" />;
-}
-
-/** What a press on a session row holds ahead (the coding look's prehold, kept). */
-const ROW_FACTS = ["activity"] as const;
-const NO_READ = [] as const;
-function preholdSession(row: RailRow, preHold: PreHold): void {
-	if (row.kind !== "workspace" || row.presence.kind !== "present") return;
-	const main = (row.presence.summary as SessionSummary | null)?.main ?? ROOT_MAIN;
-	const session = sessionOf(row.workspace);
-	preHold(Workspace, { workspace: row.workspace }, ROW_FACTS);
-	preHold(AgentConversation, { session, conversation: main }, NO_READ);
-	preHoldSessionComposer(preHold, session, main);
-}
+/** How long a pointer rests on a failed mark before its reason shows (the built-in mark's own beat). */
+const HINT_DELAY_MS = 300;
 
 /**
- * The `SessionMark` replacement (where the token draws, e.g. a session's header): the same reading as the
- * built-in mark, with an unread mark pulsing softly. Blocked-specific pulsing needs the row, which this token
- * never receives; the rail look above and the alerts carry that.
+ * The `SessionMark` replacement: the built-in mark's reading (empty, comet dots, failure with its reason's
+ * tooltip), with an unread mark pulsing softly. Where the coding rail draws its own look, blocked sessions
+ * pulse by web.tsx's annotation instead; this token receives no row, so it cannot know a session is blocked.
  */
 export function PulseSessionMark({ status, reason }: SessionMarkProps) {
 	const { t } = useMessages(sessionsMessages);
@@ -138,8 +59,8 @@ export function PulseSessionMark({ status, reason }: SessionMarkProps) {
 					</span>
 				</span>
 			);
-		case "failed":
-			return (
+		case "failed": {
+			const mark = (
 				<span
 					aria-label={reason === undefined ? t("markFailed") : t("markFailedWhy", reason)}
 					className={styles.markSlot}
@@ -149,17 +70,24 @@ export function PulseSessionMark({ status, reason }: SessionMarkProps) {
 					<span className={styles.failedDot} />
 				</span>
 			);
+			return reason === undefined ? (
+				mark
+			) : (
+				<Tooltip.Root>
+					<Tooltip.Trigger delay={HINT_DELAY_MS} render={mark} />
+					<Tooltip.Portal>
+						<Tooltip.Positioner side="top">
+							<Tooltip.Popup data-session-mark-reason>{reason}</Tooltip.Popup>
+						</Tooltip.Positioner>
+					</Tooltip.Portal>
+				</Tooltip.Root>
+			);
+		}
 	}
 }
 
 /** The invisible watcher section: walks the rail's open levels diffing session rows for runs that finished unseen. */
-export function PulseSection({
-	root,
-	model,
-}: {
-	readonly root: import("@earendil-works/pi-roam/v1").WorkspaceId;
-	readonly model: RailModel;
-}) {
+export function PulseSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	const answer = model.source.useLevel(root, model.rootPath);
 	return <LevelWatch answer={answer} model={model} />;
 }

@@ -1,68 +1,8 @@
 /*
- * Pulse's page shapes: a blocked session's rail icon breathing instead of its mark spinning, the waiting
- * mark's ring, and the alert toasts above the rail's foot. Elanor's tokens only; motion respects
- * prefers-reduced-motion, as the sessions mark's own pulse does.
+ * Pulse's page shapes: the mark slot and dots, and the alert toasts above the rail's foot. Elanor's tokens
+ * only; motion respects prefers-reduced-motion, as the sessions mark's own pulse does. (The blocked icon's
+ * pulse itself is web.tsx's annotation CSS: the rail rows are the coding app's elements, not ours to class.)
  */
-
-/* A blocked session's icon: a slow, whole-icon pulse (scale and breath), distinct from the comet's spin. */
-.pulseIcon {
-	display: inline-flex;
-	animation: pulseIcon 1.6s ease-in-out infinite;
-}
-
-@keyframes pulseIcon {
-	0%,
-	100% {
-		transform: scale(1);
-		opacity: 0.75;
-	}
-	50% {
-		transform: scale(1.22);
-		opacity: 1;
-	}
-}
-
-/* The waiting mark: a dot with a ring that breathes outward, in the information color. */
-.pulseMark {
-	position: relative;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
-}
-
-.pulseMark::before {
-	content: "";
-	inline-size: 0.5rem;
-	block-size: 0.5rem;
-	border-radius: 50%;
-	background: var(--semantic-color-icon-information);
-}
-
-.pulseMark::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	border-radius: 50%;
-	border: 1px solid var(--semantic-color-icon-information);
-	animation: pulseRing 1.6s ease-out infinite;
-}
-
-@keyframes pulseRing {
-	0% {
-		transform: scale(0.45);
-		opacity: 0.9;
-	}
-	70% {
-		transform: scale(1);
-		opacity: 0;
-	}
-	100% {
-		transform: scale(1);
-		opacity: 0;
-	}
-}
 
 /* A plain mark slot (the working comet, the token replacement's idle and failed): centred, no ring. */
 .markSlot {
@@ -105,13 +45,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.pulseIcon,
-	.pulseMark::after,
 	.unreadPulse {
 		animation: none;
-	}
-	.pulseIcon {
-		opacity: 1;
 	}
 }
 

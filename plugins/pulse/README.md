@@ -33,16 +33,19 @@ Per-person preferences (`angel.pulse.*`), on by default only where they can't su
 ## How it is built
 
 Page-only, following the shipped patterns: a `pageHold` watcher over the person's `RequestInbox` (revision +
-actionable page, the coding Inbox's own hold), a rail section diffing rail rows for finishes, the coding
-rail's row look (`CodingRailRows`) for the pulse, the `SessionMark` token replacement where that look is not
-the rail's, Elanor `Notice` toasts (the commands plugin's failure notices, moved to the Inbox's corner), and
-the preferences plugin for settings. No kind, no store, no server routine: alerts are computed live on the
-page from state Roam already publishes, and the Inbox remains the durable record.
+actionable page, the coding Inbox's own hold), a rail section diffing rail rows for finishes, Elanor `Notice`
+toasts (the commands plugin's failure notices, moved to the Inbox's corner), a `SessionMark` token
+replacement that pulses unread marks, and the preferences plugin for settings. No kind, no store, no server
+routine: alerts are computed live on the page from state Roam already publishes, and the Inbox remains the
+durable record.
 
-Two honest limits: the pulse needs the rail look this plugin contributes to be the one in effect for session
-rows (registries keep the first contribution per kind — if another plugin's look stands there, the mark
-replacement still pulses an unread mark, and toasts/notifications are unaffected); and a finished alert only
-comes from sessions in the rail's open levels. Sound is deliberately absent in v1.
+The pulse itself needs a word: the coding app's own rail-rows entry is the one in effect for sessions
+(registries keep the first contribution per kind), and the mark token never receives the row — so no
+sanctioned hook can pulse a session row's icon. The watcher therefore annotates the row element the rail
+already stamps (`data-coding-row`) with a pulse class, kept current by a mutation observer as rows mount.
+That is a contained fallback, not a fork: if Roam ever composes row looks per-field, this becomes a
+`CodingRailRows` icon. A finished alert, likewise, only comes from sessions in the rail's open levels.
+Sound is deliberately absent in v1.
 
 ## Develop
 
