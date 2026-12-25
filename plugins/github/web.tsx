@@ -64,7 +64,7 @@ function GitHubMake({ onState, blocked }: MakeProps<InputOf<typeof CredentialKin
 	);
 	return (
 		<div inert={blocked}>
-			<Stack gap="medium">
+			<Stack align="stretch" gap="medium">
 				<Field.Root>
 					<Field.Label>{t("repos")}</Field.Label>
 					<TextArea
@@ -121,7 +121,7 @@ function CredentialSettings({ held }: ThingViewProps<typeof CredentialKind, ["re
 						});
 					}}
 				>
-					<Stack gap="small">
+					<Stack align="stretch" gap="small">
 						<RowHeading>{t("repos")}</RowHeading>
 						<TextArea
 							data-github-repos=""
@@ -131,6 +131,8 @@ function CredentialSettings({ held }: ThingViewProps<typeof CredentialKind, ["re
 							value={reposText}
 						/>
 						<RowNote>{t("reposHint")}</RowNote>
+					</Stack>
+					<Stack align="start" gap="small">
 						<Button data-github-save-repos="" pending={action.pending} type="submit">
 							{t("saveRepos")}
 						</Button>
