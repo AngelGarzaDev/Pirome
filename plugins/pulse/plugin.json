@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "angel.pulse",
+	"version": "0.1.0",
+	"title": "Pulse",
+	"description": "Stronger alerts for sessions waiting on you: a blocked session's icon pulses in the rail instead of spinning, and a new request to you arrives as a toast by the Inbox and, if you allow it, a browser notification."
+}

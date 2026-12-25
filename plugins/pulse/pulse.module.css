@@ -1,0 +1,158 @@
+/*
+ * Pulse's page shapes: the blocked annotation's pulse, the mark slot and dots, and the alert toasts above
+ * the rail's foot. Elanor's tokens only; motion respects prefers-reduced-motion, as the sessions mark's own
+ * pulse does. The blocked rules live here, in the bundled stylesheet, because the page's CSP
+ * (`style-src 'self'`) refuses inline <style> elements: web.tsx annotates the coding app's row elements
+ * with the `.blocked` class and these rules do the rest — inside a blocked row the mark's own spin stops
+ * and the whole mark (or header bubble) pulses instead.
+ */
+
+.blocked svg {
+	animation: pulseGlow 1.4s ease-in-out infinite;
+}
+
+.blocked svg * {
+	animation: none;
+}
+
+.blocked [data-session-mark],
+.blocked[data-session-mark] {
+	animation: pulseGlow 1.4s ease-in-out infinite;
+}
+
+.blocked [data-session-mark] [data-working] {
+	animation: none;
+}
+
+/* A light on and off: opacity only, no growth — the mark stays put and blinks. */
+@keyframes pulseGlow {
+	0%,
+	100% {
+		opacity: 0.2;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.blocked svg,
+	.blocked [data-session-mark],
+	.blocked[data-session-mark] {
+		animation: none;
+	}
+}
+
+/* A plain mark slot (the working comet, the token replacement's idle and failed): centred, no ring. */
+.markSlot {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.workingDots {
+	display: inline-flex;
+	gap: 0.125rem;
+}
+
+.failedDot {
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	border-radius: 50%;
+	background: var(--semantic-color-icon-negative);
+}
+
+/* An unread mark's softer pulse (the SessionMark replacement, where the rail look is not ours). */
+.unreadPulse {
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	border-radius: 50%;
+	background: var(--semantic-color-icon-information);
+	animation: pulseDot 2.4s ease-in-out infinite;
+}
+
+@keyframes pulseDot {
+	0%,
+	100% {
+		opacity: 0.45;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.unreadPulse {
+		animation: none;
+	}
+}
+
+/* The alert toasts: above the rail's foot at its left edge (the Inbox's corner), above the page; full width on a phone. */
+.notices {
+	position: fixed;
+	inset-inline-start: max(
+		var(--semantic-dimension-space-padding-large),
+		var(--safe-area-inset-left, env(safe-area-inset-left, 0px))
+	);
+	inset-block-end: calc(
+		var(--semantic-dimension-space-padding-large) +
+		4.5rem +
+		var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+	);
+	z-index: var(--semantic-number-layer-overlay);
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	pointer-events: none;
+}
+
+.notice {
+	inline-size: 100%;
+	max-inline-size: 22rem;
+	pointer-events: auto;
+	box-shadow: var(--semantic-shadow-popup);
+}
+
+/* An ignored toast shrinks away toward its bottom-left — into the Inbox's corner, where its count keeps the truth. */
+.leaving {
+	animation: shrinkToInbox 0.45s ease-in forwards;
+	transform-origin: bottom left;
+}
+
+@keyframes shrinkToInbox {
+	0% {
+		transform: scale(1) translate(0, 0);
+		opacity: 1;
+	}
+	100% {
+		transform: scale(0.12) translate(-18%, 30%);
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.leaving {
+		animation: fadeOut 0.2s ease-out forwards;
+	}
+}
+
+@keyframes fadeOut {
+	to {
+		opacity: 0;
+	}
+}
+
+@media (max-width: 40rem) {
+	.notices {
+		inset-inline: var(--semantic-dimension-space-padding-medium);
+		inset-block-end: calc(
+			var(--semantic-dimension-space-padding-large) +
+			var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+		);
+	}
+	.notice {
+		max-inline-size: none;
+	}
+}
