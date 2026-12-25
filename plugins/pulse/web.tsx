@@ -129,7 +129,7 @@ const PULSE_CLASS = "angel-pulse-blocked";
  * inside a blocked row the mark's own spin stops and the whole svg pulses instead — `!important` because the
  * comet's stylesheet sets its animation on the same elements and stylesheet order is not ours to rely on.
  */
-const PULSE_CSS = `@keyframes angelPulseGlow { 0%, 100% { transform: scale(1); opacity: 0.45; } 50% { transform: scale(1.28); opacity: 1; } } .${PULSE_CLASS} svg { animation: angelPulseGlow 1.4s ease-in-out infinite !important; } .${PULSE_CLASS} svg * { animation: none !important; } .${PULSE_CLASS} [data-session-mark] { animation: angelPulseGlow 1.4s ease-in-out infinite !important; } .${PULSE_CLASS} [data-session-mark] [data-working] { animation: none !important; } @media (prefers-reduced-motion: reduce) { .${PULSE_CLASS} svg, .${PULSE_CLASS} [data-session-mark] { animation: none !important; } }`;
+const PULSE_CSS = `@keyframes angelPulseGlow { 0%, 100% { transform: scale(1); opacity: 0.45; } 50% { transform: scale(1.28); opacity: 1; } } .${PULSE_CLASS} svg, .${PULSE_CLASS} [data-session-mark], .${PULSE_CLASS}[data-session-mark] { animation: angelPulseGlow 1.4s ease-in-out infinite !important; } .${PULSE_CLASS} svg *, .${PULSE_CLASS} [data-working] { animation: none !important; } @media (prefers-reduced-motion: reduce) { .${PULSE_CLASS} svg, .${PULSE_CLASS} [data-session-mark], .${PULSE_CLASS}[data-session-mark] { animation: none !important; } }`;
 
 /** The session the address shows now (its `/w/<id>` piece), where it has one. */
 function currentSessionId(): string | undefined {
