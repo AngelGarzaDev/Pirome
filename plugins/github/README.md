@@ -8,13 +8,13 @@ pieces: the vault, Auth's sign-in flows, kind ticks in place of grant files, and
 
 ## What it adds
 
-- **GitHub credential** (`angel.github.credential`, configuration): one thing per token, made at Global by
+- **GitHub credential** (`pirome.github.credential`, configuration): one thing per token, made at Global by
   signing in (a pasted personal access token, verified against GitHub in the flow). Its paired repositories
   (`owner/repo` each), its token's GitHub login, and whether a token is stored are its state; the token itself
   rests only in Pi's vault, adopted from the finished sign-in in `making` as a model provider's key is.
   **Settings** (Configure) edits the repositories and tests the token against GitHub; **Sign in again**
   (Sign in) replaces it. Ticks: Read (state), Configure, Sign in, Use (the agent tools).
-- **Agent tools** (behind code mode, `angel__github__credential__*`), each opening the credential with Use:
+- **Agent tools** (behind code mode, `pirome__github__credential__*`), each opening the credential with Use:
   `readRepo`, `listIssues`, `open` (issue or pull request), `close`, `merge`, `proposePush`, `push`. A tool
   names the credential and a repository it serves; an unpaired repository is refused, naming the fix.
 - **The push flow**: the agent commits, makes a bundle with its own bash (`git bundle create`, no credential

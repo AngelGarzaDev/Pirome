@@ -22,7 +22,7 @@ the weaker signal and is off by default.
 
 ## Settings (Your settings → Pulse)
 
-Per-person preferences (`angel.pulse.*`), on by default only where they can't surprise:
+Per-person preferences (`pirome.pulse.*`), on by default only where they can't surprise:
 
 - **Sessions blocked on you** (on): the pulse, toasts and title count for blocked sessions.
 - **Sessions that finished** (off): also alert when a run ends with an answer you haven't seen.

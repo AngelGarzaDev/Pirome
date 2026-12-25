@@ -76,7 +76,7 @@ docs/PLAN.md         features, order and status
 docs/DECISIONS.md    departures from Roam's way: date, choice, reason
 ```
 
-- Plugin names are `angel.<name>`. The prefixes `pi.` and `earendil.` are reserved by Roam.
+- Plugin names are `pirome.<name>`. The prefixes `pi.` and `earendil.` are reserved by Roam.
 - Pin the exact Roam version. Upgrade it on a branch of its own that contains nothing else.
 - Once a plugin has been released, change its stored data only with a migration and a test that opens the old data.
 

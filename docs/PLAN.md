@@ -26,7 +26,7 @@ How to read this plan:
   verdict.
 - **Size:** small / medium / large. **Depends on:** earlier items.
 - **Done when:** one or two results the owner can see.
-- Plugin names are angel.<name>; the pi. and earendil. prefixes are
+- Plugin names are pirome.<name>; the pi. and earendil. prefixes are
   Roam's. Each plugin does one job so it can be turned off alone.
 
 ## Step 0 — scaffold (before any feature plugin)

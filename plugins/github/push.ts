@@ -69,7 +69,7 @@ export async function proposePush(
 	if (!isPushBranch(branch)) {
 		throw new Refusal("Only main and agent/<name>-<task> branches can be pushed, and only as fast-forwards.");
 	}
-	const dir = await mkdtemp(join(tmpdir(), "angel-github-push-"));
+	const dir = await mkdtemp(join(tmpdir(), "pirome-github-push-"));
 	try {
 		const bundlePath = join(dir, "push.bundle");
 		await writeFile(bundlePath, input.bundle);

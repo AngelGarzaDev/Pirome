@@ -51,9 +51,9 @@ function reposOf(text: string): string[] {
 		.filter((line) => line !== "");
 }
 
-/** Hands-free's browser key and event (angel.hands-free's toggle writes both): the posture this page is in. */
-const HANDS_FREE_KEY = "angel.hands-free:on";
-const HANDS_FREE_EVENT = "angel-hands-free-mode";
+/** Hands-free's browser key and event (pirome.hands-free's toggle writes both): the posture this page is in. */
+const HANDS_FREE_KEY = "pirome.hands-free:on";
+const HANDS_FREE_EVENT = "pirome-hands-free-mode";
 
 function readHandsFree(): boolean {
 	try {

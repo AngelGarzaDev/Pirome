@@ -37,7 +37,7 @@ let testedRoot = "";
 beforeEach(async () => {
 	// The tested root is a copy without node_modules: the server scans plugin folders for nested plugins,
 	// and this folder's own node_modules holds Pi Roam's built-ins.
-	testedRoot = await mkdtemp(join(tmpdir(), "angel-github-test-"));
+	testedRoot = await mkdtemp(join(tmpdir(), "pirome-github-test-"));
 	await cp(ROOT, testedRoot, { recursive: true, filter: (src) => !src.includes("node_modules") });
 	t = await testServer({ plugins: [testedRoot] }, context);
 	owner = await machineOwner(t, context);

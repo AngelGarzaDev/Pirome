@@ -21,7 +21,7 @@ export async function githubJson(
 			Authorization: `Bearer ${token}`,
 			Accept: "application/vnd.github+json",
 			"X-GitHub-Api-Version": "2022-11-28",
-			"User-Agent": "angel-github (Pi Roam)",
+			"User-Agent": "pirome-github (Pi Roam)",
 			...(body === undefined ? {} : { "Content-Type": "application/json" }),
 		},
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),

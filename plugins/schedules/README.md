@@ -3,9 +3,9 @@
 Scheduled prompts for a session: one-shot, interval and cron jobs that deliver a prompt to the session's agent
 at the due time, even when nobody has the session open.
 
-A **job** (`angel.schedules.job`) is a thing living in the session it fires in: make one there (its Editor may —
+A **job** (`pirome.schedules.job`) is a thing living in the session it fires in: make one there (its Editor may —
 people in the session's Settings, or its agents with this kind's tools), and its prompt is delivered to that
-session's main agent at each due time as an input by this plugin (`<sender kind="plugin" plugin="angel.schedules">`),
+session's main agent at each due time as an input by this plugin (`<sender kind="plugin" plugin="pirome.schedules">`),
 queued behind work under way. Read sees the job and its run history, Edit shapes and pauses it, Run fires it now.
 
 ```text
@@ -14,7 +14,7 @@ queued behind work under way. Read sees the job and its run history, Edit shapes
 "give me a daily summary at midnight"                             →  a job, cron "0 0 * * *"
 ```
 
-Ask the session's agent in plain words; it manages jobs with its `angel__schedules__job` tools (`make`, `read`,
+Ask the session's agent in plain words; it manages jobs with its `pirome__schedules__job` tools (`make`, `read`,
 `configure`, `set_enabled`, `run_now`, `history`). A job's prompt runs unattended under the session's own roles:
 write it self-contained, and review a job before enabling it, as you would any trusted automation.
 

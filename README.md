@@ -5,7 +5,7 @@ release in a hardened container, behind a front door you choose — plus a small
 set of plugins ported from Pi Durable Web and built Roam's way.
 
 Pi Roam itself is never modified. Everything Pirome adds is either deployment
-configuration around it or a plugin (`angel.*`) that any Roam user can turn off
+configuration around it or a plugin (`pirome.*`) that any Roam user can turn off
 on its own. The rules for how features are chosen and built live in
 [AGENTS.md](AGENTS.md); the port plan is [docs/PLAN.md](docs/PLAN.md).
 
@@ -90,7 +90,7 @@ the annotated list):
 
 ## Plugins
 
-Plugins live one per folder under `plugins/`, named `angel.<name>`, each doing
+Plugins live one per folder under `plugins/`, named `pirome.<name>`, each doing
 one job so it can be turned off alone. They are ordinary Pi Roam plugins built
 on its public `@earendil-works/pi-roam/v1` API; install them into any Pi with
 `pi-roam plugin install <folder>` or Add plugin. See each plugin's README for

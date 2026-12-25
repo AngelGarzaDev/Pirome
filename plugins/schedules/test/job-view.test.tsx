@@ -57,7 +57,7 @@ beforeEach(async () => {
 				})),
 			],
 			builtIns: ["things", "transcript", "mentions", "preferences"],
-			facets: [{ name: "angel.schedules", facet: schedulesWeb }],
+			facets: [{ name: "pirome.schedules", facet: schedulesWeb }],
 			address: `/w/${pi}/t/${job}?view=${JobView}`,
 		},
 		context,

@@ -1,6 +1,6 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "angel.github",
+	"name": "pirome.github",
 	"version": "0.1.0",
 	"title": "GitHub",
 	"description": "GitHub credentials held in Pi's vault, paired with repositories: approval-gated pushes and GitHub API tools for sessions, with tokens that never reach agents, workers or bash. Ported from Pi Durable Harness's GitHub handling, built Roam's way.",

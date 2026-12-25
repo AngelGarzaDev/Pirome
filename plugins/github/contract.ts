@@ -1,4 +1,4 @@
-// The GitHub credential kind (`angel.github.credential`): a personal access token kept in Pi's vault, paired
+// The GitHub credential kind (`pirome.github.credential`): a personal access token kept in Pi's vault, paired
 // with the repositories it serves. Its token is stored through Auth's sign-in (the model providers' pattern):
 // never a make input's text, never in state a page or a worker reads — the server resolves it only to build one
 // GitHub or git request. Tokens flow one way: sessions reach GitHub through this kind's methods (the `use` tick)
@@ -184,7 +184,7 @@ export const CredentialKind = githubPlugin.thing("credential", {
 	},
 });
 
-/** A GitHub credential (`angel.github.credential`). */
+/** A GitHub credential (`pirome.github.credential`). */
 export type CredentialId = IdOf<typeof CredentialKind>;
 
 /** A credential thing's id, as a schema (a store's key and a tool's argument). */
@@ -209,5 +209,5 @@ export const PushApproval = githubPlugin.request("push-approval", {
 	waiting: "Waiting for a person to approve the push",
 });
 
-/** The push tool's installed name (`angel__github__credential__push`): its gate's key. */
+/** The push tool's installed name (`pirome__github__credential__push`): its gate's key. */
 export const PUSH_TOOL = agentTool(CredentialKind.name, "push");

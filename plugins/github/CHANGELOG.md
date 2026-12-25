@@ -1,3 +1,11 @@
+## [Unreleased]
+
+### Changed
+
+- Renamed `angel.github` → `pirome.github` (the repo's name). Stored data under the old name (the
+  credential thing, its vault adoption) does not carry over: make a fresh GitHub credential, sign in
+  again, and re-list the paired repositories.
+
 ## [0.1.0]
 
 ### Added
