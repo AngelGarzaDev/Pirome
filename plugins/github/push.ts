@@ -1,0 +1,181 @@
+// The server side of a push: a branch bundle (made in the session's checkout, where no token lives) is
+// imported into a bare mirror here, checked whole — one branch, fast-forward only, its commits and files
+// listed — and pushed only when its proposal is pushed, with the token traveling in the environment to
+// github.com alone. Ported from Pi Durable Harness's approval-gated push (`src/git/git-push.ts`): the bundle
+// crosses to the server, the token never crosses to the worker.
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PushProposal } from "./contract.ts";
+import { PROPOSAL_COMMITS_MAX, PROPOSAL_FILES_MAX } from "./contract.ts";
+import { type FetchFn, githubTry } from "./github-api.ts";
+import { type GithubRepo, isPushBranch, Refusal, redact, tokenGitConfig } from "./own.ts";
+
+/** How long a proposal (and its bundle on this server) waits to be pushed. */
+export const PROPOSAL_MS = 24 * 60 * 60 * 1000;
+
+/** Git's well-known empty tree: diffing against it lists every file of a first push. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/** A proposal being kept: its summary for the person, and where its bundle waits on this server. */
+export type KeptProposal = {
+	readonly summary: PushProposal;
+	readonly dir: string;
+	readonly expiresAt: number;
+};
+
+/** Runs git (no shell, no prompts, output bounded) and answers its stdout; a failure refuses in redacted words. */
+function git(
+	args: readonly string[],
+	options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
+): Promise<string> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			"git",
+			[...args],
+			{
+				...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+				env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(options.env ?? {}) },
+				timeout: 120_000,
+				maxBuffer: 8 * 1024 * 1024,
+			},
+			(error, stdout, stderr) => {
+				if (error !== null) reject(Object.assign(error, { stdout: String(stdout), stderr: String(stderr) }));
+				else resolve(String(stdout));
+			},
+		);
+	});
+}
+
+function refused(error: unknown, token: string): Refusal {
+	const stderr =
+		typeof error === "object" && error !== null && "stderr" in error
+			? String((error as { stderr: unknown }).stderr)
+			: String(error);
+	return new Refusal(redact(`git failed: ${stderr.trim().split("\n")[0] ?? "unknown error"}`, token).slice(0, 400));
+}
+
+/**
+ * Imports `bundle` (one branch's history) into a fresh bare mirror and answers what pushing it would send:
+ * whether it fast-forwards the remote tip GitHub names, and its commits and files. The branch rule and the
+ * bundle's single head are checked before anything is listed; the mirror waits in `dir` for the push.
+ */
+export async function proposePush(
+	input: { readonly repo: GithubRepo; readonly branch: string; readonly bundle: Uint8Array; readonly token: string },
+	fetchImpl: FetchFn = fetch,
+): Promise<KeptProposal> {
+	const { repo, branch, token } = input;
+	if (!isPushBranch(branch)) {
+		throw new Refusal("Only main and agent/<name>-<task> branches can be pushed, and only as fast-forwards.");
+	}
+	const dir = await mkdtemp(join(tmpdir(), "angel-github-push-"));
+	try {
+		const bundlePath = join(dir, "push.bundle");
+		await writeFile(bundlePath, input.bundle);
+		const heads = await git(["bundle", "list-heads", bundlePath]).catch((e: unknown) => {
+			throw refused(e, token);
+		});
+		const ref = `refs/heads/${branch}`;
+		const listed = heads
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line !== "" && !line.startsWith("HEAD"))
+			.map((line) => {
+				const [sha, ...rest] = line.split(/\s+/);
+				return { sha: sha ?? "", ref: rest.join(" ") };
+			});
+		if (listed.length !== 1 || listed[0]?.ref !== ref) {
+			throw new Refusal(
+				`The bundle must contain only ${ref}; it contains: ${listed.map((h) => h.ref).join(", ") || "nothing"}. Make a fresh bundle of ${branch} alone.`,
+			);
+		}
+		const mirror = join(dir, "mirror.git");
+		await git(["init", "--bare", "-q", mirror]).catch((e: unknown) => {
+			throw refused(e, token);
+		});
+		await git(["-C", mirror, "fetch", "-q", bundlePath, `${ref}:${ref}`]).catch((e: unknown) => {
+			throw refused(e, token);
+		});
+		const tip = (await git(["-C", mirror, "rev-parse", ref])).trim();
+		// The remote tip as GitHub names it (absent on a first push of a new branch).
+		const remote = await githubTry(token, `/repos/${repo.owner}/${repo.repo}/commits/${branch}`, fetchImpl);
+		const remoteTip =
+			remote.ok &&
+			typeof remote.value === "object" &&
+			remote.value !== null &&
+			"sha" in remote.value &&
+			typeof remote.value.sha === "string"
+				? remote.value.sha
+				: undefined;
+		if (remoteTip !== undefined) {
+			const ancestor = await git(["-C", mirror, "merge-base", "--is-ancestor", remoteTip, tip]).then(
+				() => true,
+				() => false,
+			);
+			if (!ancestor) {
+				throw new Refusal(
+					`${repo.key} (${branch}) has moved on GitHub since this branch left it. Fetch and rebase in the checkout, make a fresh bundle, and propose again. Nothing was pushed.`,
+				);
+			}
+		}
+		const from = remoteTip ?? EMPTY_TREE;
+		const countText = await git(["-C", mirror, "rev-list", "--count", `${from}..${tip}`]);
+		const count = Number.parseInt(countText.trim(), 10);
+		const logText = await git(["-C", mirror, "log", "--format=%H%x00%s", `${from}..${tip}`]);
+		const commits = logText
+			.split("\n")
+			.filter((line) => line !== "")
+			.slice(0, PROPOSAL_COMMITS_MAX)
+			.map((line) => {
+				const [sha, ...rest] = line.split("\u0000");
+				return { sha: sha ?? "", message: rest.join("\u0000") };
+			});
+		const diffText = await git(["-C", mirror, "diff", "--name-status", from, tip]);
+		const files = diffText
+			.split("\n")
+			.filter((line) => line !== "")
+			.slice(0, PROPOSAL_FILES_MAX)
+			.map((line) => {
+				const [status, ...path] = line.split("\t");
+				return { status: status ?? "", path: path.join("\t") };
+			});
+		return {
+			dir,
+			expiresAt: Date.now() + PROPOSAL_MS,
+			summary: {
+				id: "",
+				repo: repo.key,
+				branch,
+				tip,
+				...(remoteTip === undefined ? {} : { remoteTip }),
+				commits:
+					count > PROPOSAL_COMMITS_MAX
+						? [...commits, { sha: "", message: `…and ${count - PROPOSAL_COMMITS_MAX} more` }]
+						: commits,
+				files,
+			},
+		};
+	} catch (error) {
+		await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+		throw error;
+	}
+}
+
+/** Pushes a kept proposal's tip to its repository, the token in the environment to github.com alone. */
+export async function pushProposal(kept: KeptProposal, repo: GithubRepo, token: string): Promise<void> {
+	const env = tokenGitConfig(repo.remoteUrl, token);
+	if (env === undefined)
+		throw new Refusal("This repository's address would not take the token safely. Nothing was pushed.");
+	const ref = `refs/heads/${kept.summary.branch}`;
+	await git(["-C", join(kept.dir, "mirror.git"), "push", "-q", repo.remoteUrl, `${kept.summary.tip}:${ref}`], {
+		env,
+	}).catch((e: unknown) => {
+		throw refused(e, token);
+	});
+}
+
+/** Removes a proposal's waiting bundle and mirror. Safe to repeat. */
+export async function dropProposal(kept: KeptProposal): Promise<void> {
+	await rm(kept.dir, { recursive: true, force: true }).catch(() => undefined);
+}

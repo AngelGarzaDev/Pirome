@@ -1,0 +1,347 @@
+// The GitHub credential's agent tools on a session's worker (`thingTools` on the kind, behind code mode):
+// each opens the credential with the `use` tick and calls its server method — the token never reaches this
+// side. The push tool is gated: its hook shows a person the proposal's exact commits and files (raised from
+// the call, rc-approvals' pattern) and parks the call until answered. A bundle is made with the model's own
+// bash (`git bundle create`, no credential involved) and read here from the session's folder.
+import { readFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import {
+	arr,
+	type Context,
+	contribute,
+	defineFacet,
+	int,
+	invalid,
+	obj,
+	oneOf,
+	opt,
+	type RequestId,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
+import { conversationKey, type Location } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type ConversationId,
+	chord,
+	hook,
+	RequestSettled,
+	type RequestSettledValue,
+	raiseAsAgents,
+	ToolTask,
+	withRequestInvocation,
+} from "@earendil-works/pi-roam/v1/worker";
+import {
+	answered,
+	defineTool,
+	getThingWith,
+	SessionHarness,
+	thingTools,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	BUNDLE_MAX,
+	Closed,
+	type CredentialId,
+	CredentialKind,
+	IssueInfo,
+	Merged,
+	Opened,
+	PUSH_TOOL,
+	PushApproval,
+	PushProposal,
+	RepoInfo,
+	RepoRef,
+	SUMMARY_MAX,
+} from "./contract.ts";
+import { githubPlugin } from "./plugin.ts";
+
+/** Where a conversation works now (`OpenHarness.location`); none when it works nowhere. */
+type LocationOf = (conversation: ConversationId, context: Context) => Promise<Location | undefined>;
+
+const FROM = "`credential` from the things the session holds, or a make's answer";
+
+export default defineFacet((host, self) => {
+	contribute(host, githubPlugin.id("agent"), (agent) => {
+		const harness = agent.registry(SessionHarness);
+		const locationOf: LocationOf = async (conversation, context) =>
+			harness.value?.location(conversationKey(conversation), context);
+		thingTools(agent, CredentialKind, {
+			description:
+				"GitHub credentials: read paired repositories, open/close issues and pull requests, merge pull requests, and push through proposals a person approves. Tokens stay in Pi's vault; bash has none.",
+			tools: () => [readRepo(), listIssues(), open(), close(), merge(), proposePush(locationOf), push()],
+			hooks: [pushGate],
+		});
+	});
+	void self;
+});
+
+function readRepo() {
+	return defineTool({
+		name: "read-repo",
+		description: `Reads one repository a GitHub credential serves (${FROM}). Answers its full name, description, default branch and open issue count.`,
+		parameters: obj({ credential: str({ min: 1 }), repo: RepoRef }),
+		structuredOutputSchema: RepoInfo,
+		execute: async ({ credential, repo }, _api, context) =>
+			answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).readRepo({ repo }, ctx),
+					context,
+				),
+			),
+	});
+}
+
+function listIssues() {
+	return defineTool({
+		name: "list-issues",
+		description: `Lists a paired repository's issues and pull requests (${FROM}). Answers number, title, kind, state and address for each (at most 30).`,
+		parameters: obj({ credential: str({ min: 1 }), repo: RepoRef, state: oneOf("open", "closed", "all") }),
+		structuredOutputSchema: arr(IssueInfo),
+		execute: async ({ credential, repo, state }, _api, context) =>
+			answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).listIssues(
+							{ repo, state },
+							ctx,
+						),
+					context,
+				),
+			),
+	});
+}
+
+function open() {
+	return defineTool({
+		name: "open",
+		description: `Opens an issue, or a pull request (kind "pr" needs head; base defaults to the repository's default branch), on a paired repository (${FROM}). Answers its number and address.`,
+		parameters: obj({
+			credential: str({ min: 1 }),
+			repo: RepoRef,
+			kind: oneOf("issue", "pr"),
+			title: str({ min: 1, max: 256 }),
+			body: str({ max: 65_536 }),
+			head: opt(str({ min: 1, max: 255 })),
+			base: opt(str({ min: 1, max: 255 })),
+		}),
+		structuredOutputSchema: Opened,
+		execute: async ({ credential, repo, kind, title, body, head, base }, _api, context) =>
+			answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).open(
+							{
+								repo,
+								kind,
+								title,
+								body,
+								...(head === undefined ? {} : { head }),
+								...(base === undefined ? {} : { base }),
+							},
+							ctx,
+						),
+					context,
+				),
+			),
+	});
+}
+
+function close() {
+	return defineTool({
+		name: "close",
+		description: `Closes an issue or pull request on a paired repository (${FROM}). Answers its number and state.`,
+		parameters: obj({
+			credential: str({ min: 1 }),
+			repo: RepoRef,
+			kind: oneOf("issue", "pr"),
+			number: int({ min: 1 }),
+		}),
+		structuredOutputSchema: Closed,
+		execute: async ({ credential, repo, kind, number }, _api, context) =>
+			answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).close(
+							{ repo, kind, number },
+							ctx,
+						),
+					context,
+				),
+			),
+	});
+}
+
+function merge() {
+	return defineTool({
+		name: "merge",
+		description: `Merges a pull request on a paired repository (${FROM}). Answers whether it merged and the merge commit.`,
+		parameters: obj({
+			credential: str({ min: 1 }),
+			repo: RepoRef,
+			number: int({ min: 1 }),
+			mergeMethod: oneOf("merge", "squash", "rebase"),
+			sha: opt(str({ min: 7, max: 64 })),
+		}),
+		structuredOutputSchema: Merged,
+		execute: async ({ credential, repo, number, mergeMethod, sha }, _api, context) =>
+			answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).merge(
+							{ repo, number, mergeMethod, ...(sha === undefined ? {} : { sha }) },
+							ctx,
+						),
+					context,
+				),
+			),
+	});
+}
+
+function proposePush(locationOf: LocationOf) {
+	return defineTool({
+		name: "propose-push",
+		description:
+			`Proposes pushing a branch of a paired repository. First commit your work, then make the bundle with bash ` +
+			"(`git bundle create <path> <branch>`), and pass its path here relative to the session's folder. " +
+			`Answers what the push would send (tip, commits, files); nothing is pushed until the push tool's proposal is approved (${FROM}). Never push with bash: it has no token.`,
+		parameters: obj({
+			credential: str({ min: 1 }),
+			repo: RepoRef,
+			branch: str({ min: 1, max: 80 }),
+			bundlePath: str({ min: 1, max: 1000 }),
+		}),
+		structuredOutputSchema: PushProposal,
+		execute: async ({ credential, repo, branch, bundlePath }, api, context) => {
+			const location = await locationOf(api.conversationId, context);
+			const folder = location?.folder;
+			if (folder === undefined)
+				throw invalid("args", "github: this conversation works nowhere, so there is no checkout to bundle");
+			const path = isAbsolute(bundlePath) ? resolve(bundlePath) : resolve(join(folder, bundlePath));
+			if (relative(resolve(folder), path).startsWith("..")) {
+				throw invalid("args", "github: the bundle must be inside the session's folder");
+			}
+			let bundle: Uint8Array;
+			try {
+				bundle = await readFile(path);
+			} catch {
+				throw invalid(
+					"args",
+					`github: no bundle at ${bundlePath} — make one with bash first (git bundle create ${bundlePath} ${branch})`,
+				);
+			}
+			if (bundle.length > BUNDLE_MAX)
+				throw invalid("args", "github: that bundle is too large to propose (over 32 MB)");
+			return answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).proposePush(
+							{ repo, branch, bundle },
+							ctx,
+						),
+					context,
+				),
+			);
+		},
+	});
+}
+
+function push() {
+	return defineTool({
+		name: "push",
+		description: `Pushes a proposal from proposePush to GitHub (${FROM}). A person is asked to approve the exact commits and files first; the call waits for their answer. Bash cannot push: it has no token.`,
+		parameters: obj({ credential: str({ min: 1 }), proposal: str({ min: 1 }) }),
+		structuredOutputSchema: obj({ message: str() }),
+		execute: async ({ credential, proposal }, _api, context) =>
+			answered(
+				await chord(
+					async (ctx) =>
+						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).push({ proposal }, ctx),
+					context,
+				),
+			),
+	});
+}
+
+/** What the gate asked about in a call's task: the request, and the proposal it identified (revision included). */
+type Asked = { readonly request: RequestId; readonly key: string };
+
+/** The memo of a call's task holding its `Asked`. */
+const ASKED = githubPlugin.id("push-asked");
+
+/** The words a person approves: the repository and branch, both tips, and the commits and files being sent. */
+function summaryText(summary: Static<typeof PushProposal>): string {
+	const lines = [
+		`Push ${summary.branch} to ${summary.repo}`,
+		`tip ${summary.tip.slice(0, 12)}${summary.remoteTip === undefined ? " (first push)" : `, fast-forwarding ${summary.remoteTip.slice(0, 12)}`}`,
+		"",
+		...summary.commits.map((c) => `  ${c.sha.slice(0, 12)} ${c.message}`),
+		"",
+		...summary.files.map((f) => `  ${f.status} ${f.path}`),
+	];
+	return lines.join("\n");
+}
+
+/** Whether a settlement says push it: resolved with a yes. */
+function approved({ status, result }: RequestSettledValue): boolean {
+	return (
+		status === "resolved" &&
+		typeof result === "object" &&
+		result !== null &&
+		"allow" in result &&
+		result.allow === true
+	);
+}
+
+/** The gate on the push tool: it parks the call, raises PushApproval from it, and lets it run or refuses it once settled. */
+const pushGate = hook(ToolTask, {
+	beforeTool: async (call, api, context) => {
+		if (call.name !== PUSH_TOOL) return undefined;
+		const credential = typeof call.arguments.credential === "string" ? call.arguments.credential : "";
+		const proposalId = typeof call.arguments.proposal === "string" ? call.arguments.proposal : "";
+		if (credential === "" || proposalId === "")
+			return { block: "github push: name the credential and the proposal." };
+		const asked = await api.memo<Asked>(ASKED, context);
+		const settled = asked === undefined ? undefined : await api.readSignal(RequestSettled, asked.request, context);
+		if (settled?.kind === "value")
+			return approved(settled.value) ? undefined : { block: "github push: the push was not approved." };
+		// Not answered (or not asked) yet: show this proposal, keyed whole — another proposal is another question.
+		let summary: Static<typeof PushProposal>;
+		try {
+			summary = await chord(
+				async (ctx) =>
+					(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).proposalSummary(
+						{ proposal: proposalId },
+						ctx,
+					),
+				context,
+			);
+		} catch (error) {
+			return { block: `github push: ${error instanceof Error ? error.message : "the proposal could not be read."}` };
+		}
+		const key = `${summary.id}:${summary.tip}:${summary.remoteTip ?? ""}`;
+		if (asked !== undefined && asked.key !== key) {
+			return { block: "github push: the proposal changed after a person was asked about it. Propose it again." };
+		}
+		const text = summaryText(summary);
+		if (text.length > SUMMARY_MAX) {
+			return { block: "github push: this proposal is too long to show a person whole. Push a smaller branch." };
+		}
+		const gated = { conversationId: api.conversationId, callId: call.id, taskId: api.taskId };
+		let receipt: Awaited<ReturnType<typeof raiseAsAgents>>;
+		try {
+			receipt = await raiseAsAgents(
+				PushApproval,
+				{ input: { summary: text }, why: "The agent wants to push these commits to GitHub." },
+				withRequestInvocation(gated, context),
+			);
+		} catch (error) {
+			if (asked === undefined) throw error;
+			return { sleep: { signals: [RequestSettled.key(asked.request)] } };
+		}
+		if (asked === undefined) await api.memo<Asked>(ASKED, { request: receipt.request, key }, context);
+		if (receipt.status !== "open" && receipt.status !== "resolved") {
+			return { block: "github push: the approval closed without an answer, so nothing was pushed." };
+		}
+		return { sleep: { signals: [RequestSettled.key(receipt.request)] } };
+	},
+});
