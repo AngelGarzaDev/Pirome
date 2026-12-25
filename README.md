@@ -1,0 +1,118 @@
+# Pirome
+
+An opinionated Docker stack for [Pi Roam](https://pi.dev) — a pinned Pi Roam
+release in a hardened container, behind a front door you choose — plus a small
+set of plugins ported from Pi Durable Web and built Roam's way.
+
+Pi Roam itself is never modified. Everything Pirome adds is either deployment
+configuration around it or a plugin (`angel.*`) that any Roam user can turn off
+on its own. The rules for how features are chosen and built live in
+[AGENTS.md](AGENTS.md); the port plan is [docs/PLAN.md](docs/PLAN.md).
+
+## What's inside
+
+| Part | What it is |
+|---|---|
+| [`deploy/pi-roam/`](deploy/pi-roam/) | The production stack. Two variants of the same data folder: **Caddy** in front (automatic HTTPS on your domain, Pi Roam loopback-only behind it), or **Nginx Proxy Manager** in front (single container with embedded forwarder + LAN proxy; use it when NPM already owns ports 80/443). |
+| [`plugins/show-filter/`](plugins/show-filter/) | A per-chat **Show** switch for the transcript — Everything / Conversation / Problems — remembered per chat. |
+| [`plugins/voice/`](plugins/voice/) | Dictate into the composer by microphone and listen to replies read aloud, using speech services you configure. |
+| [`plugins/github/`](plugins/github/) | GitHub credentials in Pi's vault, paired with repositories: approval-gated pushes and GitHub API tools for sessions, with tokens that never reach agents, workers, or bash. |
+
+Pi Roam is pinned (`package.json`: `@earendil-works/pi-roam` 1.11.0). Bump
+`PI_ROAM_VERSION` in `.env` to upgrade; set it back to roll back (back up your
+data folder first).
+
+## Quick start
+
+The full, careful guide — first sign-in, both front-door variants, backups,
+and the warnings that matter — is [`deploy/pi-roam/README.md`](deploy/pi-roam/README.md).
+The shape of it:
+
+1. Create the folder Pi Roam will live in (everything, vault keys included,
+   stays in one host folder you choose):
+
+   ```sh
+   sudo mkdir -p /srv/pi-roam/pi-roam
+   sudo chown -R 1000:1000 /srv/pi-roam/pi-roam
+   sudo chmod 0700 /srv/pi-roam/pi-roam
+   ```
+
+2. Configure `.env` next to the compose file (see
+   [`deploy/pi-roam/.env.example`](deploy/pi-roam/.env.example)):
+
+   - `PI_ROAM_HOST_DIR` — **required, both variants**: the absolute host
+     folder above.
+   - `PI_ROAM_DOMAIN` — required for the **Caddy** variant (your domain,
+     with DNS pointing at this machine). The NPM variant needs no domain
+     here; yours lives in NPM.
+
+3. Start it:
+
+   ```sh
+   cd deploy/pi-roam
+   docker compose up -d --build            # Caddy variant
+   docker compose -f compose.npm.yaml up -d --build   # NPM variant
+   ```
+
+4. **First sign-in:** Pi Roam only listens on its own loopback, so the stack
+   provides a localhost ladder (`http://127.0.0.1:8799` on this machine).
+   Copy the one-time owner link from Pi Roam's logs, open it via the ladder,
+   sign in, then add your domain inside Pi Roam
+   (Settings → Public address). Details and edge cases are in the deploy
+   README — read its security notes before exposing anything.
+
+## Security notes (the short version)
+
+- Pi Roam has **no reachable port of its own**: only the front door (Caddy,
+  or NPM via the embedded forwarder) and the loopback ladder can reach it.
+  The container runs read-only, as uid 1000, with all capabilities dropped
+  and `no-new-privileges`.
+- The **NPM variant's LAN address is plain `http://`** and unencrypted —
+  owner links, sign-in, and everything viewed travel in cleartext there.
+  Use it only on a network you fully trust (or set `PI_ROAM_LAN_BIND` to
+  loopback), and treat your `https://` domain as the everyday address.
+- A sign-in token is still required everywhere; tokens are single-purpose
+  and owner links are one-time.
+
+## Configuration
+
+All of it is environment in `deploy/pi-roam/.env` (see the example file for
+the annotated list):
+
+| Variable | Needed for | Purpose |
+|---|---|---|
+| `PI_ROAM_HOST_DIR` | both | Absolute host folder holding all Pi Roam data (bind-mounted; no Docker-managed volumes). |
+| `PI_ROAM_DOMAIN` | Caddy variant | Your Pi Roam domain; Caddy obtains its certificate automatically. |
+| `NPM_NETWORK` | NPM variant | The dedicated Docker network NPM and Pi Roam meet on (created for you; leave unset for the default). |
+| `PI_ROAM_LAN_BIND` | NPM variant | Interface the plain-HTTP LAN address binds to (default: all IPv4 — trusted networks only). |
+| `PI_ROAM_VERSION` | both | Exact Pi Roam release to build (default `1.11.0`). |
+| `PI_ROAM_PORT` | both | Pi Roam's port inside the container (default `8799`). |
+| `TZ` | both | Time zone for logs and timestamps. |
+
+## Plugins
+
+Plugins live one per folder under `plugins/`, named `angel.<name>`, each doing
+one job so it can be turned off alone. They are ordinary Pi Roam plugins built
+on its public `@earendil-works/pi-roam/v1` API; install them into any Pi with
+`pi-roam plugin install <folder>` or Add plugin. See each plugin's README for
+what it adds and how people use it.
+
+## Development
+
+```sh
+npm ci                  # Pi Roam (pinned) + tooling
+npm run check           # tsc, Biome, and pi-roam plugin check over every plugin
+npm test                # server tests for all plugins
+npm run test:page       # page tests for all plugins
+npm run verify          # all of the above
+```
+
+How features are picked and built — use what Roam has, prefer Roam's way,
+depart only for a recorded reason, never modify Roam — is in
+[AGENTS.md](AGENTS.md), and the feature-by-feature plan is
+[docs/PLAN.md](docs/PLAN.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE). Pi Roam itself is by Earendil Inc.; this
+repository's deployment stack and plugins are the opinionated layer around it.
