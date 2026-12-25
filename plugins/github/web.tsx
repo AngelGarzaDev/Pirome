@@ -10,6 +10,7 @@ import {
 	ErrorLine,
 	KeyIcon,
 	type MakeProps,
+	type RequestFormProps,
 	RowHeading,
 	RowList,
 	RowNote,
@@ -26,6 +27,7 @@ import { useState } from "react";
 import { CredentialKind, PushApproval } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { GITHUB_FLOW } from "./own.ts";
+import styles from "./push-approval.module.css";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, CredentialKind, {
@@ -36,8 +38,8 @@ export default defineFacet((_host, self) => {
 		make: { component: GitHubMake },
 		settings: { component: CredentialSettings, read: ["repos", "login", "hasToken"] },
 	});
-	// The push gate's question, answered with the default yes/no form (one boolean).
-	requestForm(self, PushApproval);
+	// The push gate's question: buttons big enough to hit without looking — a person's tap decides, never a voice.
+	requestForm(self, PushApproval, PushApprovalForm);
 	self.contribute(Translations, messages.translations);
 });
 
@@ -47,6 +49,38 @@ function reposOf(text: string): string[] {
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => line !== "");
+}
+
+/** The push approval: the exact commits and files, with buttons big enough to hit without looking. A person's tap decides, never a voice — safety actions keep physical consent even in hands-free sessions. */
+function PushApprovalForm({
+	input,
+	answer,
+	canAnswer,
+	pending,
+}: RequestFormProps<{ readonly summary: string }, { readonly allow: boolean }>) {
+	return (
+		<div className={styles.approval}>
+			<p className={styles.approvalText}>{input.summary}</p>
+			<div className={styles.approvalButtons}>
+				<button
+					type="button"
+					className={styles.approve}
+					disabled={!canAnswer || pending}
+					onClick={() => void answer({ allow: true })}
+				>
+					Approve push
+				</button>
+				<button
+					type="button"
+					className={styles.deny}
+					disabled={!canAnswer || pending}
+					onClick={() => void answer({ allow: false })}
+				>
+					Deny
+				</button>
+			</div>
+		</div>
+	);
 }
 
 /** Making a credential: the repositories it will serve, and a token signed in here (only this form's attempt enables Make). */
