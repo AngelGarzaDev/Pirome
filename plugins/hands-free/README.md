@@ -40,13 +40,12 @@ for speech. OpenAI works, and so do compatible local services.
 - Speech-to-text URL and model (for example the OpenAI base URL and the
   whisper-1 model)
 - Text-to-speech URL, model, and voice
-- API key environment reference — never paste the key itself here. Type
-  only a reference such as $MY_SPEECH_KEY, and set that variable on the
-  machine running Pi Roam (for example export MY_SPEECH_KEY=... in the
-  environment that starts Pi Roam). The key stays on the server and is
-  never shown in the page, in settings, or in logs. A key sent to an
-  http:// service URL travels in plain text on your network — use https://
-  service URLs.
+- API key, stored in Pi’s vault. Type the key, press Store; it is never
+  shown again — the settings face only says whether one is stored, and
+  Remove clears it. (A legacy environment reference in the old settings
+  document still resolves as a fallback, and a keyless local service needs
+  nothing.) A key sent to an http:// service URL travels in plain text on
+  your network — use https:// service URLs.
 
 If a field is left empty, that half stays off and the button tells you to
 set up speech services first.

@@ -1,4 +1,4 @@
-import { Field, Input, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Field, Input, Stack, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	Components,
@@ -22,9 +22,9 @@ import { applyHandsFreeTo } from "./filter.ts";
 import styles from "./hands-free.module.css";
 import { messages } from "./messages.ts";
 import { handsFreePlugin } from "./plugin.ts";
-import { cleanSettings, pickRecordingMime, type SpeechSettingsValue, speechChunks } from "./speech-client.ts";
+import { cleanSettings, pickRecordingMime, speechChunks } from "./speech-client.ts";
 
-const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
+const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyStored"] as const;
 
 /**
  * Hands-free state: one posture for this browser (away from the screen is a device posture, not a chat's),
@@ -438,14 +438,6 @@ const SPEECH_FIELDS = [
 	{ field: "ttsUrl", label: "ttsUrl", placeholder: "https://api.openai.com/v1", inputMode: "url" },
 	{ field: "ttsModel", label: "ttsModel" },
 	{ field: "ttsVoice", label: "ttsVoice" },
-	{
-		field: "apiKeyRef",
-		label: "apiKeyRef",
-		placeholder: "$MY_SPEECH_KEY",
-		hint: "apiKeyRefHint",
-		spellCheck: false,
-		autoComplete: "off",
-	},
 ] as const;
 
 /**
@@ -457,7 +449,9 @@ function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof Speech
 	const action = useAction(held);
 	const manage = readOnly ? undefined : held.can.manage;
 	const { t } = useMessages(messages);
-	const [drafts, setDrafts] = useState<Partial<SpeechSettingsValue>>({});
+	type SpeechFieldName = (typeof SPEECH_FIELDS)[number]["field"];
+	const [drafts, setDrafts] = useState<Partial<Record<SpeechFieldName, string>>>({});
+	const [keyDraft, setKeyDraft] = useState("");
 	const [localError, setLocalError] = useState<string | undefined>(undefined);
 
 	if (manage === undefined) {
@@ -468,11 +462,14 @@ function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof Speech
 						{t(label)}: {held.data[field] === "" ? t("notSet") : held.data[field]}
 					</Text>
 				))}
+				<Text>
+					{t("apiKey")}: {held.data.apiKeyStored ? t("apiKeyStored") : t("notSet")}
+				</Text>
 			</Stack>
 		);
 	}
 
-	const saveField = (field: keyof SpeechSettingsValue) => async () => {
+	const saveField = (field: SpeechFieldName) => async () => {
 		const draft = drafts[field];
 		if (draft === undefined) return;
 		if (draft === held.data[field] && !action.pending) {
@@ -480,7 +477,7 @@ function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof Speech
 			return;
 		}
 		try {
-			cleanSettings({ ...held.data, [field]: draft });
+			cleanSettings({ ...held.data, apiKeyRef: "", [field]: draft });
 		} catch (cause) {
 			setLocalError(cause instanceof Error ? cause.message : String(cause));
 			return;
@@ -501,16 +498,56 @@ function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof Speech
 					<Input
 						data-speech-field={f.field}
 						{...("placeholder" in f ? { placeholder: f.placeholder } : {})}
-						{...("inputMode" in f ? { inputMode: f.inputMode } : {})}
-						{...("spellCheck" in f ? { spellCheck: f.spellCheck } : {})}
-						{...("autoComplete" in f ? { autoComplete: f.autoComplete } : {})}
+						autoComplete="off"
+						spellCheck={false}
 						onBlur={() => void saveField(f.field)()}
 						onValueChange={(next: string) => setDrafts((now) => ({ ...now, [f.field]: next }))}
 						value={drafts[f.field] ?? held.data[f.field]}
 					/>
-					{"hint" in f ? <Field.Description>{t(f.hint)}</Field.Description> : null}
 				</Field.Root>
 			))}
+			<Field.Root>
+				<Field.Label>{t("apiKey")}</Field.Label>
+				<Input
+					autoComplete="off"
+					data-speech-field="apiKey"
+					placeholder={held.data.apiKeyStored ? t("apiKeyStoredPlaceholder") : undefined}
+					type="password"
+					value={keyDraft}
+					onValueChange={setKeyDraft}
+				/>
+				<Field.Description>{held.data.apiKeyStored ? t("apiKeyStoredHint") : t("apiKeyHint")}</Field.Description>
+			</Field.Root>
+			{keyDraft.trim() !== "" || held.data.apiKeyStored ? (
+				<Stack direction="row" gap="small">
+					{keyDraft.trim() !== "" ? (
+						<Button
+							data-speech-store-key=""
+							pending={action.pending}
+							onClick={() => {
+								const sent = keyDraft;
+								void action.overlap(async (ctx) => {
+									const result = await manage.setApiKey({ key: sent }, ctx);
+									setKeyDraft("");
+									return result;
+								});
+							}}
+						>
+							{t("storeApiKey")}
+						</Button>
+					) : null}
+					{held.data.apiKeyStored ? (
+						<Button
+							data-speech-clear-key=""
+							hierarchy="tertiary"
+							pending={action.pending}
+							onClick={() => void action.run((ctx) => manage.clearApiKey({}, ctx))}
+						>
+							{t("removeApiKey")}
+						</Button>
+					) : null}
+				</Stack>
+			) : null}
 			<ErrorLine text={localError ?? action.error} />
 		</Stack>
 	);

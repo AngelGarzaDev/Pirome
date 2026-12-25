@@ -3,5 +3,6 @@
 	"name": "pirome.hands-free",
 	"version": "0.1.0",
 	"title": "Hands-free",
-	"description": "Develop by voice, eyes-free: dictation and read-aloud replies, a conversation-only transcript, and large approve/deny buttons for actions that still need a person's tap. Absorbs the former Voice and Show filter plugins."
+	"description": "Develop by voice, eyes-free: dictation and read-aloud replies, a conversation-only transcript, and large approve/deny buttons for actions that still need a person's tap. Absorbs the former Voice and Show filter plugins.",
+	"requires": ["pi.secrets"]
 }
