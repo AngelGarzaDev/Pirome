@@ -15,7 +15,7 @@ queued behind work under way. Read sees the job and its run history, Edit shapes
 ```
 
 Ask the session's agent in plain words; it manages jobs with its `pirome__schedules__job` tools (`make`, `read`,
-`configure`, `set_enabled`, `run_now`, `history`). A job's prompt runs unattended under the session's own roles:
+`configure`, `set-enabled`, `run-now`, `history`). A job's prompt runs unattended under the session's own roles:
 write it self-contained, and review a job before enabling it, as you would any trusted automation.
 
 ## How it fires

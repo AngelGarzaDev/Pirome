@@ -1,6 +1,6 @@
 // The job kind on a session's worker: an acting kind (nothing is held for it), its tools in its kind's code-mode
 // namespace `pirome__schedules__job`: `make` a job in the session or a place with a role, `read` one, `configure`
-// and enable or pause it, `run_now` it. Each opens its job for the call and checks its tick then (`getThingWith`).
+// and enable or pause it, `run-now` it. Each opens its job for the call and checks its tick then (`getThingWith`).
 // A job fires in the place it lives in — the session it is made in — so no target is asked for.
 // The model finds jobs with `pi__things__workspace__things({ kind: "pirome__schedules__job" })`.
 import {
@@ -144,10 +144,13 @@ function configure() {
 	});
 }
 
-/** pirome__schedules__job__set_enabled: pauses or resumes a job. */
+/**
+ * pirome__schedules__job__set_enabled: pauses or resumes a job. Tool names here are kebab-case verbs
+ * (`set-enabled`, `run-now`): the harness refuses snake_case verbs and leaves the tool uninstalled.
+ */
 function setEnabled() {
 	return defineTool({
-		name: "set_enabled",
+		name: "set-enabled",
 		description:
 			`Pauses (\`enabled: false\`) or resumes a job (${JOB_FROM}). Resuming recomputes the next run from now — ` +
 			"runs missed while paused are not caught up. Answers the job after.",
@@ -166,7 +169,7 @@ function setEnabled() {
 /** pirome__schedules__job__run_now: fires a job's prompt now. */
 function runNow() {
 	return defineTool({
-		name: "run_now",
+		name: "run-now",
 		description:
 			`Fires a job's prompt into its session now, as a due run would, and counts it (${JOB_FROM}). ` +
 			"Answers the job after.",
