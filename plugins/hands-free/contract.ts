@@ -1,4 +1,4 @@
-import { method, obj, str } from "@earendil-works/pi-roam/v1";
+import { method, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { handsFreePlugin } from "./plugin.ts";
 
@@ -11,6 +11,16 @@ export const SpeechSettings = obj({
 	ttsModel: str(),
 	ttsVoice: str(),
 	apiKeyRef: str(),
+});
+
+/** The fields `setSettings` may replace: each row of the settings face writes only its own. */
+export const SpeechSettingsPatch = obj({
+	sttUrl: opt(str()),
+	sttModel: opt(str()),
+	ttsUrl: opt(str()),
+	ttsModel: opt(str()),
+	ttsVoice: opt(str()),
+	apiKeyRef: opt(str()),
 });
 
 // One configuration thing holds the service settings. Its state mirrors the
@@ -29,7 +39,7 @@ export const SpeechKind = handsFreePlugin.thing("speech", {
 		apiKeyRef: str(),
 	},
 	methods: {
-		setSettings: method(SpeechSettings),
+		setSettings: method(SpeechSettingsPatch),
 	},
 	ticks: {
 		manage: {

@@ -1,11 +1,14 @@
+import { Field, Input, Stack, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	Components,
 	componentOf,
+	ErrorLine,
 	ForumIcon,
 	type ThingSettingsProps,
 	thingPage,
 	useAction,
+	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import {
 	AnswerFoot,
@@ -19,13 +22,7 @@ import { applyHandsFreeTo } from "./filter.ts";
 import styles from "./hands-free.module.css";
 import { messages } from "./messages.ts";
 import { handsFreePlugin } from "./plugin.ts";
-import {
-	cleanSettings,
-	DEFAULT_SETTINGS,
-	pickRecordingMime,
-	type SpeechSettingsValue,
-	speechChunks,
-} from "./speech-client.ts";
+import { cleanSettings, pickRecordingMime, type SpeechSettingsValue, speechChunks } from "./speech-client.ts";
 
 const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
 
@@ -434,101 +431,88 @@ function ListenFoot(props: AnswerFootProps) {
 	);
 }
 
+/** The settings fields, in the order the face shows them, with their hints. */
+const SPEECH_FIELDS = [
+	{ field: "sttUrl", label: "sttUrl", placeholder: "https://api.openai.com/v1", inputMode: "url" },
+	{ field: "sttModel", label: "sttModel" },
+	{ field: "ttsUrl", label: "ttsUrl", placeholder: "https://api.openai.com/v1", inputMode: "url" },
+	{ field: "ttsModel", label: "ttsModel" },
+	{ field: "ttsVoice", label: "ttsVoice" },
+	{
+		field: "apiKeyRef",
+		label: "apiKeyRef",
+		placeholder: "$MY_SPEECH_KEY",
+		hint: "apiKeyRefHint",
+		spellCheck: false,
+		autoComplete: "off",
+	},
+] as const;
+
+/**
+ * The Speech settings face: one row per field, each field showing its saved value live until typed in,
+ * written on blur by itself (a refusal keeps the draft to correct, a change by another person shows once
+ * the field holds nothing unsent). Readers without Manage see the values as text.
+ */
 function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof SpeechKind, typeof SETTINGS_READ>) {
 	const action = useAction(held);
-	const manage = held.can.manage;
-	const [local, setLocal] = useState<SpeechSettingsValue>(() => ({
-		...DEFAULT_SETTINGS,
-		...held.data,
-	}));
-	const [localError, setLocalError] = useState<string | null>(null);
+	const manage = readOnly ? undefined : held.can.manage;
+	const { t } = useMessages(messages);
+	const [drafts, setDrafts] = useState<Partial<SpeechSettingsValue>>({});
+	const [localError, setLocalError] = useState<string | undefined>(undefined);
 
 	if (manage === undefined) {
-		return <p className={styles.help}>Only people with the Manage tick on Speech can change these settings.</p>;
+		return (
+			<Stack gap="xSmall" data-speech-settings="">
+				{SPEECH_FIELDS.map(({ field, label }) => (
+					<Text key={field}>
+						{t(label)}: {held.data[field] === "" ? t("notSet") : held.data[field]}
+					</Text>
+				))}
+			</Stack>
+		);
 	}
 
-	const update = (field: keyof SpeechSettingsValue) => (event: { target: { value: string } }) => {
-		setLocal((prev) => ({ ...prev, [field]: event.target.value }));
-	};
-
-	const save = () => {
-		let clean: SpeechSettingsValue;
-		try {
-			clean = cleanSettings(local);
-		} catch (e) {
-			setLocalError(e instanceof Error ? e.message : String(e));
+	const saveField = (field: keyof SpeechSettingsValue) => async () => {
+		const draft = drafts[field];
+		if (draft === undefined) return;
+		if (draft === held.data[field] && !action.pending) {
+			setDrafts((now) => ({ ...now, [field]: undefined }));
 			return;
 		}
-		setLocalError(null);
-		action.run((ctx) => manage.setSettings(clean, ctx));
+		try {
+			cleanSettings({ ...held.data, [field]: draft });
+		} catch (cause) {
+			setLocalError(cause instanceof Error ? cause.message : String(cause));
+			return;
+		}
+		setLocalError(undefined);
+		const sent = draft;
+		const result = await action.overlap((ctx) => manage.setSettings({ [field]: sent }, ctx));
+		if (result.kind === "done") {
+			setDrafts((now) => (now[field] === sent ? { ...now, [field]: undefined } : now));
+		}
 	};
 
-	const error = localError ?? action.error;
-
 	return (
-		<form
-			className={styles.form}
-			onSubmit={(event) => {
-				event.preventDefault();
-				save();
-			}}
-		>
-			<label className={styles.field}>
-				Speech-to-text URL
-				<input
-					type="text"
-					value={local.sttUrl}
-					onChange={update("sttUrl")}
-					placeholder="https://api.openai.com/v1"
-				/>
-			</label>
-			<label className={styles.field}>
-				Speech-to-text model
-				<input type="text" value={local.sttModel} onChange={update("sttModel")} />
-			</label>
-			<label className={styles.field}>
-				Text-to-speech URL
-				<input
-					type="text"
-					value={local.ttsUrl}
-					onChange={update("ttsUrl")}
-					placeholder="https://api.openai.com/v1"
-				/>
-			</label>
-			<label className={styles.field}>
-				Text-to-speech model
-				<input type="text" value={local.ttsModel} onChange={update("ttsModel")} />
-			</label>
-			<label className={styles.field}>
-				Text-to-speech voice
-				<input type="text" value={local.ttsVoice} onChange={update("ttsVoice")} />
-			</label>
-			<label className={styles.field}>
-				API key environment reference
-				<input
-					type="text"
-					value={local.apiKeyRef}
-					onChange={update("apiKeyRef")}
-					placeholder="$MY_SPEECH_KEY"
-					spellCheck={false}
-					autoComplete="off"
-				/>
-			</label>
-			<p className={styles.help}>
-				Services must speak the OpenAI-compatible speech APIs (/audio/transcriptions and /audio/speech). For the
-				key, enter only an environment reference like $MY_SPEECH_KEY — set that variable on the machine running Pi
-				Roam; the key itself is never stored here. A key sent to an http:// service URL travels in plain text on
-				your network — use https:// service URLs.
-			</p>
-			<button type="submit" className={styles.button} disabled={readOnly || action.pending}>
-				Save speech settings
-			</button>
-			{error ? (
-				<p role="alert" className={styles.error}>
-					{error}
-				</p>
-			) : null}
-		</form>
+		<Stack align="stretch" data-speech-settings="" gap="small">
+			{SPEECH_FIELDS.map((f) => (
+				<Field.Root key={f.field}>
+					<Field.Label>{t(f.label)}</Field.Label>
+					<Input
+						data-speech-field={f.field}
+						{...("placeholder" in f ? { placeholder: f.placeholder } : {})}
+						{...("inputMode" in f ? { inputMode: f.inputMode } : {})}
+						{...("spellCheck" in f ? { spellCheck: f.spellCheck } : {})}
+						{...("autoComplete" in f ? { autoComplete: f.autoComplete } : {})}
+						onBlur={() => void saveField(f.field)()}
+						onValueChange={(next: string) => setDrafts((now) => ({ ...now, [f.field]: next }))}
+						value={drafts[f.field] ?? held.data[f.field]}
+					/>
+					{"hint" in f ? <Field.Description>{t(f.hint)}</Field.Description> : null}
+				</Field.Root>
+			))}
+			<ErrorLine text={localError ?? action.error} />
+		</Stack>
 	);
 }
 

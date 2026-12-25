@@ -1,6 +1,6 @@
 import { contribute, defineFacet, method, str } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpResponse, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { SpeechKind, SpeechSettings } from "./contract.ts";
+import { SpeechKind, SpeechSettings, SpeechSettingsPatch } from "./contract.ts";
 import { handsFreePlugin } from "./plugin.ts";
 import {
 	buildSpeakRequest,
@@ -29,7 +29,7 @@ const VoiceStore = handsFreePlugin.local("store", {
 		ttsModel: str(),
 		ttsVoice: str(),
 		apiKeyRef: str(),
-		setSettings: method(SpeechSettings),
+		setSettings: method(SpeechSettingsPatch),
 	},
 });
 
@@ -174,7 +174,8 @@ export default defineFacet((host) => {
 			setSettings: (value, ctx) =>
 				self.tx(async (tx) => {
 					const draft = await tx.draft(doc);
-					Object.assign(draft, cleanSettings(value));
+					// Only the fields given change; the whole merged settings are cleaned as before.
+					Object.assign(draft, cleanSettings({ ...draft, ...value }));
 					return null;
 				}, ctx),
 		};
