@@ -67,6 +67,14 @@ How to read this plan:
 | 20 | About dialog, version/update notice, confirm dialogs | Roam has it | Roam pi.chrome, UI kit components; Durable public/index.html dialogs | Version visible; destructive actions ask first |
 | 21 | Deployment itself (the Docker/deploy stack) | Done already | This repo's deploy/pi-roam/ stack (owner signed in, left as-is) | Owner runs Roam from the repo's deploy stack |
 
+Deployment storage (2026-12-25, owner-requested): a new
+`deploy/pi-roam/compose.quickstart.yaml` keeps a fresh install's data
+in the `pi_roam_quickstart_data` Docker named volume — no host folder
+to create/chown, no `.env` to start. Production follows
+`compose.prod-npm.yaml` and is unchanged (bind mount under
+`PI_ROAM_HOST_DIR`); quickstart is a separate Pi with separate data.
+Reason and tradeoffs: `docs/DECISIONS.md`.
+
 Nuances inside the rows above that may still need a plugin later (judge when
 reached, don't assume): the 5-minute fresh re-auth before sensitive panels
 (row 1); manual sidebar drag order, folder pins and last-open-chat reopen

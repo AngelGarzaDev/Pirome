@@ -13,7 +13,7 @@ on its own. The rules for how features are chosen and built live in
 
 | Part | What it is |
 |---|---|
-| [`deploy/pi-roam/`](deploy/pi-roam/) | The production stack. Two variants of the same data folder: **Caddy** in front (automatic HTTPS on your domain, Pi Roam loopback-only behind it), or **Nginx Proxy Manager** in front (single container with embedded forwarder + LAN proxy; use it when NPM already owns ports 80/443). |
+| [`deploy/pi-roam/`](deploy/pi-roam/) | The production stack. Two variants of the same data folder: **Caddy** in front (automatic HTTPS on your domain, Pi Roam loopback-only behind it), or **Nginx Proxy Manager** in front (single container with embedded forwarder + LAN proxy; use it when NPM already owns ports 80/443) — plus `compose.quickstart.yaml`, a separate zero-setup first-install file (named-volume data, loopback only) that is not production. |
 | [`plugins/github/`](plugins/github/) | **Zero-trust GitHub access.** Credentials live in Pi's encrypted vault and are resolved only inside server-side code, for one request at a time — agents, workers, and bash hold **zero standing privilege** and can neither read nor exfiltrate a token. Least-privilege by construction: each credential serves only its paired repositories (fail-closed — no pairing, no access, never a fallback to another repo's token), each tool call re-checks the Use tick, pushes are fast-forward-only and need a person's approval of the exact commits/files, and the token travels only as an injected header to `github.com` over HTTPS — never in a URL, on a command line, in a file, or in a log, with errors redacted. Verify explicitly, trust nothing by default. |
 | [`plugins/hands-free/`](plugins/hands-free/) | **Hands-free coding by voice:** dictation in, replies read aloud (automatically while hands-free is on), a conversation-only transcript, and large approve/deny buttons — actions needing consent still require a person's tap, never a voice command. Absorbs the former Voice and Show filter plugins. |
 
@@ -23,9 +23,26 @@ data folder first).
 
 ## Quick start
 
-The full, careful guide — first sign-in, both front-door variants, backups,
-and the warnings that matter — is [`deploy/pi-roam/README.md`](deploy/pi-roam/README.md).
-The shape of it:
+The full, careful guide — first sign-in, the quickstart, both front-door
+variants, backups, and the warnings that matter — is
+[`deploy/pi-roam/README.md`](deploy/pi-roam/README.md).
+
+**Fastest way in (new install):** the quickstart file needs nothing set
+up first — no domain, no host folder, no `.env`:
+
+```sh
+cd deploy/pi-roam
+docker compose -f compose.quickstart.yaml up -d --build
+```
+
+One container, loopback-only, data in a Docker named volume Compose
+creates for you (`pi_roam_quickstart_data`). Open
+`http://127.0.0.1:8799` on the machine, copy the one-time owner link
+from the logs, sign in. (Production follows `compose.prod-npm.yaml` and is
+a separate Pi with separate data — quickstart does not continue it;
+see the deploy README.)
+
+The production shape of it, for either front-door variant:
 
 1. Create the folder Pi Roam will live in (everything, vault keys included,
    stays in one host folder you choose):
@@ -50,7 +67,7 @@ The shape of it:
    ```sh
    cd deploy/pi-roam
    docker compose up -d --build            # Caddy variant
-   docker compose -f compose.npm.yaml up -d --build   # NPM variant
+   docker compose -f compose.prod-npm.yaml up -d --build   # NPM variant
    ```
 
 4. **First sign-in:** Pi Roam only listens on its own loopback, so the stack
