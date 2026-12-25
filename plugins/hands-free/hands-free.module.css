@@ -51,22 +51,3 @@
 .help {
 	font-size: 0.85em;
 }
-
-.modeButton {
-	font: inherit;
-	font-size: 1.1rem;
-	font-weight: 600;
-	min-height: 3.5rem;
-	padding: 0.75rem 1.5rem;
-	border-radius: 1rem;
-	border: 2px solid currentColor;
-	background: transparent;
-	color: inherit;
-	cursor: pointer;
-	width: 100%;
-}
-
-.modeButton[aria-pressed="true"] {
-	background: color-mix(in srgb, currentColor 22%, transparent);
-	border-width: 3px;
-}

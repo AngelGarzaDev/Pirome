@@ -10,16 +10,18 @@ standalone Listen buttons as the primary path — is gone.
 
 ## What it does
 
-- **Hands-free toggle** — a large button under the composer. Tap it on and:
+- **Hands-free toggle** — a pill button beside Send, where Dictate used to sit. Tap it on and:
   - the transcript hides everything but the conversation (your messages and
     the answers); thinking, tool work, and markers disappear until you tap
     it off;
   - each finished answer is read aloud automatically, once.
   Tap it off and the full transcript comes back. The choice is remembered in
   this browser, for every chat.
-- **Dictate** — a Dictate button beside Send: speak, stop, and your words
-  appear at the cursor ready to edit or send. Recording happens in your
-  browser; nothing is sent until you stop.
+- **Dictate** — while hands-free is on, a Dictate button sits beside the
+  toggle: speak, stop, and your words appear at the cursor ready to edit or
+  send. Recording happens in your browser; nothing is sent until you stop.
+  While hands-free is off there is no Dictate button at all — typing is
+  manual, by design: no in-between.
 - **Listen** — every reply also keeps its Listen/Stop button for reading it
   aloud on demand, in chunks.
 - **Big approve/deny buttons** — actions that require a person's consent
@@ -61,7 +63,7 @@ set up speech services first.
   in chunks of at most 800 characters (code blocks are read as the word
   "code").
 - Hands-free is a posture, not a chat setting: it is remembered in this
-  browser across chats, and flipping it is a tap on the toggle.
+  browser across chats, and flipping it is a tap on the toggle beside Send.
 - Approvals are never voice-granted. A noisy street cannot approve a push;
   only a person's tap on the large Approve/Deny buttons can.
 - Only signed-in people can dictate or listen. Turning this plugin off in

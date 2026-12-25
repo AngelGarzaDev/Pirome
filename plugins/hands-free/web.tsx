@@ -72,8 +72,11 @@ function useHandsFree(): readonly [boolean, (on: boolean) => void] {
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
 
-/** The big Hands-free toggle under the composer, and the conversation-only filter it drives for this chat. */
-function HandsFreeToggle({ where }: ComposerButtonProps) {
+/** The composer's hands-free controls: the toggle beside Send, and — only while hands-free is on — Dictate.
+ * No in-between: off is fully manual typing, on is the full voice posture. The filter this chat shows
+ * while on is driven here (its effect), restored when it goes off or unmounts. */
+function HandsFreeControls(props: ComposerButtonProps) {
+	const { where } = props;
 	const [on, setOn] = useHandsFree();
 	const conversation = where.conversation === undefined ? null : String(where.conversation);
 	useEffect(() => {
@@ -103,15 +106,18 @@ function HandsFreeToggle({ where }: ComposerButtonProps) {
 		};
 	}, [conversation, on]);
 	return (
-		<button
-			type="button"
-			className={styles.modeButton}
-			aria-pressed={on}
-			data-hands-free-mode=""
-			onClick={() => setOn(!on)}
-		>
-			{on ? "Hands-free on — tap to turn off" : "Hands-free — tap to turn on"}
-		</button>
+		<span className={styles.wrap}>
+			{on ? <DictateButton {...props} /> : null}
+			<button
+				type="button"
+				className={styles.button}
+				aria-pressed={on}
+				data-hands-free-mode=""
+				onClick={() => setOn(!on)}
+			>
+				{on ? "Hands-free on" : "Hands-free"}
+			</button>
+		</span>
 	);
 }
 
@@ -536,13 +542,8 @@ export default defineFacet((_host, self) => {
 	});
 	composerPart(self, {
 		slot: "controls",
-		part: handsFreePlugin.id("dictate"),
-		component: DictateButton,
-	});
-	composerPart(self, {
-		slot: "below",
-		part: handsFreePlugin.id("mode"),
-		component: HandsFreeToggle,
+		part: handsFreePlugin.id("controls"),
+		component: HandsFreeControls,
 	});
 	self.contribute(Components, [componentOf(AnswerFoot, ListenFoot, { replaces: true })]);
 	self.contribute(Translations, messages.translations);
