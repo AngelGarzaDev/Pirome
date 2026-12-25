@@ -20,25 +20,24 @@
 	animation: pulseGlow 1.4s ease-in-out infinite;
 }
 
-/* Inside a blocked mark the comet stops running and its cell becomes the uniform grid, highlighted: the
-   at-rest six dots (same positions and sizes as the working mark's own) in the highlighted color, full
-   strength — so the blink is every dot lit at once. Specificity beats the comet's own rules, dark included. */
-.blocked [data-session-mark] [data-working] {
+/* Inside a blocked mark the comet is hidden and the mark draws its own uniform highlighted grid on
+   ::before instead: the at-rest six dots (same positions and sizes as the working mark's own) in the
+   highlighted color, full strength — so the blink is every dot lit at once. (Restyling the comet span
+   itself loses to its sprite: a background shorthand resets background-size and one huge sprite frame
+   shows through the cell.) */
+.blocked [data-session-mark] > * {
+	display: none;
+}
+
+.blocked [data-session-mark]::before {
 	--pulse-dot: var(--semantic-color-icon-information);
 	--pulse-dot-size: calc(var(--semantic-dimension-size-x-small) * 0.085);
 	--pulse-dot-edge: calc(var(--pulse-dot-size) * 1.25);
 
-	animation: none;
-	background:
-		radial-gradient(circle at 31% 23%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
-		radial-gradient(circle at 65% 23%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
-		radial-gradient(circle at 31% 50%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
-		radial-gradient(circle at 65% 50%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
-		radial-gradient(circle at 31% 77%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
-		radial-gradient(circle at 65% 77%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge));
-}
-
-[data-color-scheme="dark"] .blocked [data-session-mark] [data-working] {
+	content: "";
+	display: block;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
 	background:
 		radial-gradient(circle at 31% 23%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
 		radial-gradient(circle at 65% 23%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
