@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "angel.schedules",
+	"version": "0.1.0",
+	"title": "Schedules",
+	"description": "Scheduled prompts for a session: one-shot, interval and cron jobs that deliver a prompt to the session's agent at the due time, even when nobody is watching. Jobs are things living in the session they fire in."
+}
