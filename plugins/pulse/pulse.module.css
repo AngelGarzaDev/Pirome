@@ -20,8 +20,31 @@
 	animation: pulseGlow 1.4s ease-in-out infinite;
 }
 
-.blocked [data-session-mark] [data-working] {
-	animation: none;
+/* Inside a blocked mark the comet is hidden and the mark draws its own uniform highlighted grid on
+   ::before instead: the at-rest six dots (same positions and sizes as the working mark's own) in the
+   highlighted color, full strength — so the blink is every dot lit at once. (Restyling the comet span
+   itself loses to its sprite: a background shorthand resets background-size and one huge sprite frame
+   shows through the cell.) */
+.blocked [data-session-mark] > * {
+	display: none;
+}
+
+.blocked [data-session-mark]::before {
+	--pulse-dot: var(--semantic-color-icon-information);
+	--pulse-dot-size: calc(var(--semantic-dimension-size-x-small) * 0.085);
+	--pulse-dot-edge: calc(var(--pulse-dot-size) * 1.25);
+
+	content: "";
+	display: block;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	background:
+		radial-gradient(circle at 31% 23%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
+		radial-gradient(circle at 65% 23%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
+		radial-gradient(circle at 31% 50%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
+		radial-gradient(circle at 65% 50%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
+		radial-gradient(circle at 31% 77%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge)),
+		radial-gradient(circle at 65% 77%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge));
 }
 
 /* A light on and off: opacity only, no growth — the mark stays put and blinks. */
