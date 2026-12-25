@@ -1,7 +1,8 @@
 # Show filter
 
 A per-chat **Show** switch for the transcript — Everything, Conversation, or Problems —
-like the one in Pi Durable Web. It sits in the session header and remembers its choice
+like the one in Pi Durable Web. It sits under the composer (a session-frame header item is not drawn in the standalone
+session view, so the switch would never appear there) and remembers its choice
 per chat (in this browser profile), so each chat opens in the view you left it in.
 
 - **Everything** shows every row.
