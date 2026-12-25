@@ -1,8 +1,8 @@
 // The job kind on a session's worker: an acting kind (nothing is held for it), its tools in its kind's code-mode
-// namespace `angel__schedules__job`: `make` a job in the session or a place with a role, `read` one, `configure`
+// namespace `pirome__schedules__job`: `make` a job in the session or a place with a role, `read` one, `configure`
 // and enable or pause it, `run_now` it. Each opens its job for the call and checks its tick then (`getThingWith`).
 // A job fires in the place it lives in — the session it is made in — so no target is asked for.
-// The model finds jobs with `pi__things__workspace__things({ kind: "angel__schedules__job" })`.
+// The model finds jobs with `pi__things__workspace__things({ kind: "pirome__schedules__job" })`.
 import {
 	agentTool,
 	arr,
@@ -66,7 +66,7 @@ export default defineFacet((_host, self) => {
 	});
 });
 
-/** angel__schedules__job__make: a job in the session, or in `workspace`. */
+/** pirome__schedules__job__make: a job in the session, or in `workspace`. */
 function make(here: SessionObjects["here"]) {
 	return defineTool({
 		name: "make",
@@ -101,7 +101,7 @@ function make(here: SessionObjects["here"]) {
 	});
 }
 
-/** angel__schedules__job__read: a job's prompt, schedule and run standing. */
+/** pirome__schedules__job__read: a job's prompt, schedule and run standing. */
 function read() {
 	return defineTool({
 		name: "read",
@@ -114,7 +114,7 @@ function read() {
 	});
 }
 
-/** angel__schedules__job__configure: replaces the fields given on a job. */
+/** pirome__schedules__job__configure: replaces the fields given on a job. */
 function configure() {
 	return defineTool({
 		name: "configure",
@@ -144,7 +144,7 @@ function configure() {
 	});
 }
 
-/** angel__schedules__job__set_enabled: pauses or resumes a job. */
+/** pirome__schedules__job__set_enabled: pauses or resumes a job. */
 function setEnabled() {
 	return defineTool({
 		name: "set_enabled",
@@ -163,7 +163,7 @@ function setEnabled() {
 	});
 }
 
-/** angel__schedules__job__run_now: fires a job's prompt now. */
+/** pirome__schedules__job__run_now: fires a job's prompt now. */
 function runNow() {
 	return defineTool({
 		name: "run_now",
@@ -177,7 +177,7 @@ function runNow() {
 	});
 }
 
-/** angel__schedules__job__history: a job's newest runs. */
+/** pirome__schedules__job__history: a job's newest runs. */
 function history() {
 	return defineTool({
 		name: "history",

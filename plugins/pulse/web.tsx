@@ -101,7 +101,7 @@ function PulseHold() {
 					event.kind === "blocked"
 						? t("notificationBlocked", event.place)
 						: t("notificationFinished", event.place),
-					{ body: event.detail, tag: `angel.pulse:${event.id}` },
+					{ body: event.detail, tag: `pirome.pulse:${event.id}` },
 				);
 				note.onclick = () => {
 					window.focus();

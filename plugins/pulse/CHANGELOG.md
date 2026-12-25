@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+
+- Renamed `angel.pulse` → `pirome.pulse`. Preferences start at their defaults under the new keys.
+
 ## [0.1.0]
 
 ### Added

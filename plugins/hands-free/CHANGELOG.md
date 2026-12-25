@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Changed
+
+- Renamed `angel.hands-free` → `pirome.hands-free`. The seeded Speech settings thing starts empty under
+  the new name; re-enter them under Settings → Speech once. The browser mode key changes with the name.
+
 ## [0.1.0]
 
 ### Added

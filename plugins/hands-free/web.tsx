@@ -34,8 +34,8 @@ const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "
  * kept in browser storage and broadcast on the page so the toggle, the filter, and read-aloud agree.
  * Flipping it is a tap on the toggle — the control follows the person holding the device.
  */
-const MODE_KEY = "angel.hands-free:on";
-const MODE_EVENT = "angel-hands-free-mode";
+const MODE_KEY = "pirome.hands-free:on";
+const MODE_EVENT = "pirome-hands-free-mode";
 
 function readMode(): boolean {
 	try {

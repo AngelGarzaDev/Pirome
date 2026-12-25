@@ -71,7 +71,7 @@ set up speech services first.
 
 ## Migrating from Voice / Show filter
 
-Settings live on the Speech thing (`angel.hands-free.speech`); a Pi that had
+Settings live on the Speech thing (`pirome.hands-free.speech`); a Pi that had
 `angel.voice` keeps its old settings thing but reads the new plugin's own —
 re-enter them under Settings → Speech once. The Show filter's per-chat
 choices do not carry over: hands-free is on/off for the browser.

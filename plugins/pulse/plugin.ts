@@ -4,4 +4,4 @@
 import { plugin } from "@earendil-works/pi-roam/v1";
 
 // The maker of the plugin's names.
-export const pulsePlugin = plugin("angel.pulse");
+export const pulsePlugin = plugin("pirome.pulse");

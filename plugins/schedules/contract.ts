@@ -1,4 +1,4 @@
-// The schedule job kind (`angel.schedules.job`): a named prompt that fires into the session it lives in at the
+// The schedule job kind (`pirome.schedules.job`): a named prompt that fires into the session it lives in at the
 // times its schedule says. A job is a thing so people see it in the session's Settings, roles govern it, and the
 // agents manage it with this kind's tools. Its definition and run state live in the plugin's store (server.ts),
 // keyed by the thing's id — the scheduler reads across every job, so a store it is. Data only: every facet imports it.
@@ -24,7 +24,7 @@ import {
 import { messages } from "./messages.ts";
 import { schedulesPlugin } from "./plugin.ts";
 
-/** A job's one view (`angel.schedules.job`). */
+/** A job's one view (`pirome.schedules.job`). */
 export const JobView = schedulesPlugin.view("job");
 
 /** What a job does when its due time passed while nobody ran the schedule (the Pi was down, this plugin off). */

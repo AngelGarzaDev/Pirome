@@ -122,7 +122,7 @@ async function fire(
 						{
 							text: row.prompt,
 							author: { kind: "plugin", plugin: schedulesPlugin.name, name: senderName(row.prompt) },
-							requestId: `angel.schedules:${row.job}:${due}:${row.runCount + 1}`,
+							requestId: `pirome.schedules:${row.job}:${due}:${row.runCount + 1}`,
 							whenBusy: "followUp",
 						},
 						root,
