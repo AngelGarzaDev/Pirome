@@ -1,8 +1,48 @@
 /*
- * Pulse's page shapes: the mark slot and dots, and the alert toasts above the rail's foot. Elanor's tokens
- * only; motion respects prefers-reduced-motion, as the sessions mark's own pulse does. (The blocked icon's
- * pulse itself is web.tsx's annotation CSS: the rail rows are the coding app's elements, not ours to class.)
+ * Pulse's page shapes: the blocked annotation's pulse, the mark slot and dots, and the alert toasts above
+ * the rail's foot. Elanor's tokens only; motion respects prefers-reduced-motion, as the sessions mark's own
+ * pulse does. The blocked rules live here, in the bundled stylesheet, because the page's CSP
+ * (`style-src 'self'`) refuses inline <style> elements: web.tsx annotates the coding app's row elements
+ * with the `.blocked` class and these rules do the rest — inside a blocked row the mark's own spin stops
+ * and the whole mark (or header bubble) pulses instead.
  */
+
+.blocked svg {
+	animation: pulseGlow 1.4s ease-in-out infinite;
+}
+
+.blocked svg * {
+	animation: none;
+}
+
+.blocked [data-session-mark],
+.blocked[data-session-mark] {
+	animation: pulseGlow 1.4s ease-in-out infinite;
+}
+
+.blocked [data-session-mark] [data-working] {
+	animation: none;
+}
+
+@keyframes pulseGlow {
+	0%,
+	100% {
+		transform: scale(1);
+		opacity: 0.45;
+	}
+	50% {
+		transform: scale(1.28);
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.blocked svg,
+	.blocked [data-session-mark],
+	.blocked[data-session-mark] {
+		animation: none;
+	}
+}
 
 /* A plain mark slot (the working comet, the token replacement's idle and failed): centred, no ring. */
 .markSlot {
