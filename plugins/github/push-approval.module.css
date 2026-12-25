@@ -15,6 +15,17 @@
 
 .approve,
 .deny {
+	font: inherit;
+	padding: 0.35rem 1rem;
+	border-radius: 999px;
+	border: 1px solid currentColor;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+
+.approveBig,
+.denyBig {
 	flex: 1;
 	font: inherit;
 	font-size: 1.4rem;
@@ -26,19 +37,24 @@
 	cursor: pointer;
 }
 
-.approve {
+.approve,
+.approveBig {
 	background: color-mix(in srgb, currentColor 22%, transparent);
-	color: inherit;
 }
 
 .deny {
+	opacity: 0.85;
+}
+
+.denyBig {
 	background: transparent;
-	color: inherit;
 	opacity: 0.85;
 }
 
 .approve:disabled,
-.deny:disabled {
+.deny:disabled,
+.approveBig:disabled,
+.denyBig:disabled {
 	cursor: default;
 	opacity: 0.5;
 }

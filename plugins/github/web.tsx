@@ -23,7 +23,7 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { SignInForm, SignInResume } from "@earendil-works/pi-roam/v1/web/auth";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CredentialKind, PushApproval } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { GITHUB_FLOW } from "./own.ts";
@@ -38,7 +38,7 @@ export default defineFacet((_host, self) => {
 		make: { component: GitHubMake },
 		settings: { component: CredentialSettings, read: ["repos", "login", "hasToken"] },
 	});
-	// The push gate's question: buttons big enough to hit without looking — a person's tap decides, never a voice.
+	// The push gate's question: large buttons while hands-free is on, ordinary otherwise — a person's tap decides, never a voice.
 	requestForm(self, PushApproval, PushApprovalForm);
 	self.contribute(Translations, messages.translations);
 });
@@ -51,20 +51,47 @@ function reposOf(text: string): string[] {
 		.filter((line) => line !== "");
 }
 
-/** The push approval: the exact commits and files, with buttons big enough to hit without looking. A person's tap decides, never a voice — safety actions keep physical consent even in hands-free sessions. */
+/** Hands-free's browser key and event (angel.hands-free's toggle writes both): the posture this page is in. */
+const HANDS_FREE_KEY = "angel.hands-free:on";
+const HANDS_FREE_EVENT = "angel-hands-free-mode";
+
+function readHandsFree(): boolean {
+	try {
+		return window.localStorage.getItem(HANDS_FREE_KEY) === "on";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The push approval: the exact commits and files. A person's tap decides, never a voice — safety actions
+ * keep physical consent even in hands-free sessions. Buttons are large only while hands-free is on
+ * (its toggle beside Send, remembered in this browser under the key below and broadcast on the event of
+ * the same name); otherwise they are ordinary-sized.
+ */
 function PushApprovalForm({
 	input,
 	answer,
 	canAnswer,
 	pending,
 }: RequestFormProps<{ readonly summary: string }, { readonly allow: boolean }>) {
+	const [handsFree, setHandsFree] = useState(readHandsFree);
+	useEffect(() => {
+		const sync = () => setHandsFree(readHandsFree());
+		window.addEventListener(HANDS_FREE_EVENT, sync);
+		window.addEventListener("storage", sync);
+		return () => {
+			window.removeEventListener(HANDS_FREE_EVENT, sync);
+			window.removeEventListener("storage", sync);
+		};
+	}, []);
 	return (
 		<div className={styles.approval}>
 			<p className={styles.approvalText}>{input.summary}</p>
 			<div className={styles.approvalButtons}>
 				<button
 					type="button"
-					className={styles.approve}
+					className={handsFree ? styles.approveBig : styles.approve}
 					disabled={!canAnswer || pending}
 					onClick={() => void answer({ allow: true })}
 				>
@@ -72,7 +99,7 @@ function PushApprovalForm({
 				</button>
 				<button
 					type="button"
-					className={styles.deny}
+					className={handsFree ? styles.denyBig : styles.deny}
 					disabled={!canAnswer || pending}
 					onClick={() => void answer({ allow: false })}
 				>
