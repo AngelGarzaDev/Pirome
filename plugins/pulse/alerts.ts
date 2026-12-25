@@ -4,6 +4,7 @@
 // host read it. Pure diffing lives here so it is testable without a page.
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
+import type { Route } from "@earendil-works/pi-roam/v1/web/kit";
 import { useSyncExternalStore } from "react";
 
 /** What raised an alert: a request now waits on the person there ("blocked"), or a run there finished unseen ("finished"). */
@@ -144,6 +145,18 @@ export function applyFinished(events: readonly PulseEvent[]): void {
 	if (fresh.length === 0) return;
 	state = { ...state, events: [...state.events, ...fresh] };
 	emit();
+}
+
+/**
+ * The session the person is focused on now, where the route shows one's chat: a workspace target (an
+ * arrival `at` names one too) outside its Settings face. Home, a thing/person/group target and Settings
+ * focus no chat, so they return `undefined`. Pure: the caller passes the page's route (`useRoute`), so
+ * navigating to (or away from) a session is what changes the answer — never a stale address read.
+ */
+export function focusedSession(route: Route): SessionId | undefined {
+	if (route.kind !== "target" && route.kind !== "at") return undefined;
+	if (route.target.kind !== "workspace" || route.face.kind === "settings") return undefined;
+	return route.target.workspace as SessionId;
 }
 
 /** The alert state, live, for components (the hold writes it; the rail and toasts read it). */

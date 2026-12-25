@@ -11,7 +11,9 @@ you even when you're looking elsewhere.
 - **Toasts.** When a session becomes blocked — or, if you turn it on, finishes with an unseen answer —
   a toast appears at the window's bottom (the commands plugin's failure-notice column), naming the session
   and what it needs, with Open. Ignored, it shrinks away after ten seconds; nothing is lost, since the
-  Inbox count and the pulsing icon keep saying it.
+  Inbox count and the pulsing icon keep saying it. A toast for the session whose chat you're focused on
+  never shows — what it needs is already in front of you there — and navigating to that session takes
+  its toast away instead of leaving it over the chat, or resurfacing it later.
 - **Browser notifications (opt-in).** While the tab is hidden or unfocused, the same arrival also arrives as
   a browser notification; clicking it opens the session. While the tab is hidden, its title carries the
   blocked count, no permission needed.
