@@ -1,5 +1,5 @@
 // Pulse on the page: its hold for the page's life — the watcher over the person's actionable requests, the
-// toasts by the Inbox, the tab title's waiting count, and browser notifications while the tab is hidden or
+// toasts at the window bottom, the tab title's waiting count, and browser notifications while the tab is hidden or
 // unfocused — and its rows in Your settings. The rail pulse itself is rail.tsx's; both read alerts.ts.
 
 import { Notice } from "@earendil-works/elanor-react";
@@ -12,6 +12,7 @@ import {
 	SwitchRow,
 	useAction,
 	useHeld,
+	useLinks,
 	useMe,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
@@ -52,6 +53,7 @@ export function isCurrentSession(session: SessionId): boolean {
 
 /** Pulse's page hold: watches the person's actionable requests, toasts arrivals, counts them in the hidden tab's title, and notifies through the browser when allowed. */
 function PulseHold() {
+	const links = useLinks();
 	const me = useMe();
 	const person = me?.kind === "person" ? me.person : undefined;
 	const [blockedPref] = usePreference(BlockedPref);
@@ -103,13 +105,13 @@ function PulseHold() {
 				);
 				note.onclick = () => {
 					window.focus();
-					location.assign(`/w/${event.session}`);
+					links.open({ kind: "workspace", workspace: event.session });
 				};
 			} catch {
 				// No notification surface here (insecure context, an odd browser): the toast and the pulse still say it.
 			}
 		}
-	}, [events, browserPref, t]);
+	}, [events, browserPref, t, links]);
 
 	useWaitingTitle(blockedPref ? state.blocked.size : 0);
 	useBlockedAnnotation(blockedPref, state.blocked);
@@ -204,13 +206,13 @@ function useWaitingTitle(count: number): void {
 	}, [count, hidden]);
 }
 
-/** How long a toast stays before it shrinks away into the Inbox. */
+/** How long a toast stays before it shrinks away. */
 const SHOWN_MS = 10_000;
 
 /** The shrink's length: long enough to follow, short enough not to linger. */
 const SHRINK_MS = 450;
 
-/** The alert toasts: the newest few, at the window's bottom-left above the rail's foot, shrinking away when ignored. */
+/** The alert toasts: the newest few, at the window's bottom (the commands plugin's failure-notice column), shrinking away when ignored. */
 function Toasts() {
 	const [blockedPref] = usePreference(BlockedPref);
 	const [finishedPref] = usePreference(FinishedPref);
@@ -236,7 +238,7 @@ function Toasts() {
 	);
 }
 
-/** One alert's toast: its place and why, Open there, and away — shrinking toward the Inbox — when ignored or closed. */
+/** One alert's toast: its place and why, Open there, and away — shrinking — when ignored or closed. */
 function Toast({
 	event,
 	leaving,
@@ -247,6 +249,7 @@ function Toast({
 	readonly onLeave: () => void;
 }) {
 	const { t } = useMessages(messages);
+	const links = useLinks();
 	useEffect(() => {
 		const timer = setTimeout(onLeave, SHOWN_MS);
 		return () => clearTimeout(timer);
@@ -263,12 +266,14 @@ function Toast({
 			<Notice.Title>
 				{event.kind === "blocked" ? t("blockedTitle", event.place) : t("finishedTitle", event.place)}
 			</Notice.Title>
-			{event.detail !== undefined ? <Notice.Detail>{t("blockedDetail", event.detail)}</Notice.Detail> : null}
+			{event.detail !== undefined ? (
+				<Notice.Detail className={styles.detail}>{t("blockedDetail", event.detail)}</Notice.Detail>
+			) : null}
 			<Notice.Actions>
 				<Notice.Action
 					onClick={() => {
 						dismissPulse(event.id);
-						location.assign(`/w/${event.session}`);
+						links.open({ kind: "workspace", workspace: event.session });
 					}}
 				>
 					{t("open")}

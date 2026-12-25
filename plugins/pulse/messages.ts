@@ -7,12 +7,11 @@ export const messages = pulsePlugin.messages({
 		group: "Pulse",
 		prefBlockedTitle: "Sessions blocked on you",
 		prefBlockedLine:
-			"A session with a question, approval or sign-in waiting on you pulses in the rail, with a toast by the Inbox.",
+			"A session with a question, approval or sign-in waiting on you pulses in the rail, with a toast at the window bottom.",
 		prefFinishedTitle: "Sessions that finished",
 		prefFinishedLine: "Also alert when a session's run ends with an answer you have not seen.",
 		prefToastsTitle: "Alert toasts",
-		prefToastsLine:
-			"Show a toast by the Inbox when a session starts waiting on you. Ignored toasts shrink away into the Inbox.",
+		prefToastsLine: "Show a toast when a session starts waiting on you. Ignored toasts shrink away after a while.",
 		prefBrowserTitle: "Browser notifications",
 		prefBrowserLine:
 			"Also notify through the browser while this tab is hidden or unfocused. Turning this on asks the browser's permission.",
