@@ -30,7 +30,7 @@
 }
 
 .blocked [data-session-mark]::before {
-	--pulse-dot: var(--semantic-color-icon-information);
+	--pulse-dot: var(--semantic-color-icon-warning);
 	--pulse-dot-size: calc(var(--semantic-dimension-size-x-small) * 0.085);
 	--pulse-dot-edge: calc(var(--pulse-dot-size) * 1.25);
 
