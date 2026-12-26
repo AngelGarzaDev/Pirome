@@ -1,0 +1,132 @@
+// Hands-free activation and the answer foot on page stand-ins (`/v1/testing/page`): one tap on
+// Hands-free begins listening (the mic opens, Dictate reads Stop) with no second tap on Dictate;
+// a page loading with hands-free remembered on does not open the mic by itself; and an answer foot
+// draws the built-in foot with no Listen button in either mode. The mic and recorder are fakes
+// counted by the test; nothing is transcribed or spoken here.
+import assert from "node:assert/strict";
+import { afterEach, it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import type { AnswerFootProps, ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { AutoReadFoot, HandsFreeControls } from "../web.tsx";
+
+class FakeRecorder {
+	static isTypeSupported(): boolean {
+		return true;
+	}
+	mimeType = "audio/webm";
+	state = "inactive";
+	ondataavailable: ((event: { data: Blob }) => void) | null = null;
+	onerror: (() => void) | null = null;
+	onstop: (() => void) | null = null;
+	start(): void {
+		this.state = "recording";
+	}
+	stop(): void {
+		this.state = "inactive";
+		this.onstop?.();
+	}
+}
+
+let micCalls = 0;
+let page: PageStandIns | null = null;
+
+function installFakeMic(): void {
+	const stream = {
+		getTracks: () => [{ stop: () => {} }],
+	} as unknown as MediaStream;
+	Object.assign(globalThis, { MediaRecorder: FakeRecorder });
+	Object.defineProperty(globalThis.navigator, "mediaDevices", {
+		configurable: true,
+		value: {
+			getUserMedia: async () => {
+				micCalls += 1;
+				return stream;
+			},
+		},
+	});
+}
+
+async function startPage(rememberedOn: boolean): Promise<PageStandIns> {
+	micCalls = 0;
+	page = await pageStandIns(rememberedOn ? { storage: { "pirome.hands-free:on": "on" } } : {}, context);
+	// After the stand-ins stand up: they install the page globals (navigator among them), so the fake
+	// mic must land on the navigator the components will see.
+	installFakeMic();
+	return page;
+}
+
+afterEach(async () => {
+	await page?.close(context);
+	page = null;
+});
+
+function controls(inserted: string[]): ComposerButtonProps {
+	return {
+		where: { workspace: ids.workspace("pi"), conversation: ids.conversation("1") },
+		insert: (value) => {
+			if (typeof value === "string") inserted.push(value);
+		},
+		focus: () => {},
+	};
+}
+
+function BuiltInFoot() {
+	return <span>built-in foot</span>;
+}
+
+function footProps(): AnswerFootProps {
+	return {
+		answer: { key: "a1", markdown: "Hello there." },
+		time: null,
+		quote: null,
+		arrived: false,
+		copy: null,
+		quoteButton: null,
+		timeNode: null,
+		BuiltIn: BuiltInFoot,
+	};
+}
+
+it("one tap on Hands-free begins listening, with no second tap on Dictate", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	p.render(<HandsFreeControls {...controls(inserted)} />);
+	installFakeMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	assert.equal(micCalls, 0);
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	// Dictate is recording (it reads Stop), from that one tap alone. (Stand-ins replay the mount
+	// under StrictMode, so the start effect runs twice there and the mic may open twice, the first
+	// attempt superseded; a real page opens it once.)
+	await p.screen.findByRole("button", { name: "Stop" });
+	assert.ok(micCalls >= 1, "the mic opened from the toggle tap");
+	assert.deepEqual(p.errors, []);
+});
+
+it("loading with Hands-free remembered on does not start listening by itself", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(true);
+	p.render(<HandsFreeControls {...controls(inserted)} />);
+	await p.screen.findByRole("button", { name: "Hands-free on" });
+	await p.screen.findByRole("button", { name: "Dictate" });
+	assert.equal(micCalls, 0);
+	assert.deepEqual(p.errors, []);
+});
+
+it("draws no Listen button on an answer foot while hands-free is off", async () => {
+	const p = await startPage(false);
+	p.render(<AutoReadFoot {...footProps()} />);
+	await p.screen.findByText("built-in foot");
+	assert.equal(p.screen.queryByRole("button", { name: /listen|stop|retry/i }), null);
+	assert.deepEqual(p.errors, []);
+});
+
+it("draws no Listen button on an answer foot while hands-free is on", async () => {
+	const p = await startPage(true);
+	p.render(<AutoReadFoot {...footProps()} />);
+	await p.screen.findByText("built-in foot");
+	assert.equal(p.screen.queryByRole("button", { name: /listen|stop|retry/i }), null);
+	assert.deepEqual(p.errors, []);
+});

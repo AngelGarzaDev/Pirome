@@ -72,12 +72,17 @@ function useHandsFree(): readonly [boolean, (on: boolean) => void] {
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
 
-/** The composer's hands-free controls: the toggle beside Send, and — only while hands-free is on — Dictate.
+/** The composer's hands-free controls (exported for page tests): the toggle beside Send, and — only while
+ * hands-free is on — Dictate. Turning it on starts listening in the same tap (DictateButton's autoStart).
  * No in-between: off is fully manual typing, on is the full voice posture. The filter this chat shows
  * while on is driven here (its effect), restored when it goes off or unmounts. */
-function HandsFreeControls(props: ComposerButtonProps) {
+export function HandsFreeControls(props: ComposerButtonProps) {
 	const { where } = props;
 	const [on, setOn] = useHandsFree();
+	// Listening starts on the tap that turns hands-free on, in this composer instance only: a tap in
+	// one pane never opens the mic in another, and a page loading with hands-free remembered on does
+	// not start listening until the person taps.
+	const [listenOnActivate, setListenOnActivate] = useState(false);
 	const conversation = where.conversation === undefined ? null : String(where.conversation);
 	useEffect(() => {
 		if (conversation === null) return;
@@ -107,13 +112,19 @@ function HandsFreeControls(props: ComposerButtonProps) {
 	}, [conversation, on]);
 	return (
 		<span className={styles.wrap}>
-			{on ? <DictateButton {...props} /> : null}
+			{on ? <DictateButton {...props} autoStart={listenOnActivate} /> : null}
 			<button
 				type="button"
 				className={styles.button}
 				aria-pressed={on}
 				data-hands-free-mode=""
-				onClick={() => setOn(!on)}
+				onClick={() => {
+					const next = !on;
+					// The tap that turns hands-free on also begins listening; a tap off stops it
+					// (Dictate unmounts, cancelling any recording in progress).
+					setListenOnActivate(next);
+					setOn(next);
+				}}
 			>
 				{on ? "Hands-free on" : "Hands-free"}
 			</button>
@@ -121,13 +132,14 @@ function HandsFreeControls(props: ComposerButtonProps) {
 	);
 }
 
-function DictateButton({ insert }: ComposerButtonProps) {
+function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?: boolean }) {
 	const [state, setState] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
 	const [error, setError] = useState<string | null>(null);
 	const recorderRef = useRef<MediaRecorder | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
 	const chunksRef = useRef<Blob[]>([]);
 	const cancelledRef = useRef(false);
+	const startGenerationRef = useRef(0);
 
 	const stopStream = () => {
 		streamRef.current?.getTracks().forEach((track) => {
@@ -185,6 +197,7 @@ function DictateButton({ insert }: ComposerButtonProps) {
 	};
 
 	const start = async () => {
+		const generation = ++startGenerationRef.current;
 		setError(null);
 		cancelledRef.current = false;
 		if (!navigator.mediaDevices?.getUserMedia) {
@@ -198,6 +211,13 @@ function DictateButton({ insert }: ComposerButtonProps) {
 		} catch {
 			setError("Microphone access was refused.");
 			setState("idle");
+			return;
+		}
+		if (generation !== startGenerationRef.current) {
+			// A newer start (a replayed mount) superseded this attempt; it owns the state now.
+			stream.getTracks().forEach((track) => {
+				track.stop();
+			});
 			return;
 		}
 		if (cancelledRef.current) {
@@ -238,6 +258,16 @@ function DictateButton({ insert }: ComposerButtonProps) {
 		recorder.start();
 		setState("recording");
 	};
+
+	// The tap that turned hands-free on begins listening here, on mount: Dictate mounts only while
+	// on, and autoStart is true only when that mount came from the toggle tap in this composer (a
+	// page loading with hands-free remembered on mounts it idle, until Dictate is tapped).
+	const startRef = useRef(start);
+	startRef.current = start;
+	useEffect(() => {
+		if (!autoStart) return;
+		void startRef.current();
+	}, [autoStart]);
 
 	useEffect(() => {
 		return () => {
@@ -293,12 +323,16 @@ function DictateButton({ insert }: ComposerButtonProps) {
 	);
 }
 
-function ListenFoot(props: AnswerFootProps) {
+/**
+ * What a finished answer gets from hands-free (exported for page tests): the built-in foot, unchanged,
+ * and no button of its own — there is no per-answer Listen button in either mode. An answer that
+ * arrives while hands-free is on is read aloud automatically, once, in chunks; leaving hands-free
+ * stops a reply in progress, which is the stop a Listen button used to give by hand.
+ */
+export function AutoReadFoot(props: AnswerFootProps) {
 	const [handsFree] = useHandsFree();
 	const { BuiltIn, answer } = props;
 	const chunks = useMemo(() => speechChunks(answer.markdown), [answer.markdown]);
-	const [busy, setBusy] = useState(false);
-	const [playing, setPlaying] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const cancelledRef = useRef(false);
 	const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -321,8 +355,7 @@ function ListenFoot(props: AnswerFootProps) {
 		if (audio) audio.pause();
 		audioRef.current = null;
 		revokeAll();
-		setPlaying(false);
-		setBusy(false);
+		setError(null);
 	};
 
 	const play = async () => {
@@ -330,11 +363,9 @@ function ListenFoot(props: AnswerFootProps) {
 		generationRef.current += 1;
 		const generation = generationRef.current;
 		setError(null);
-		setBusy(true);
 		try {
 			for (const chunk of chunks) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
-				setPlaying(true);
 				const res = await fetch(handsFreePlugin.route("speak"), {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
@@ -374,8 +405,6 @@ function ListenFoot(props: AnswerFootProps) {
 		} finally {
 			if (generationRef.current === generation) {
 				revokeAll();
-				setPlaying(false);
-				setBusy(false);
 			}
 		}
 	};
@@ -404,33 +433,24 @@ function ListenFoot(props: AnswerFootProps) {
 		void playRef.current();
 	}, [handsFree, props.arrived, props.answer.key, chunks.length]);
 
+	const stopRef = useRef(stop);
+	stopRef.current = stop;
+	useEffect(() => {
+		if (!handsFree) stopRef.current();
+	}, [handsFree]);
+
 	if (chunks.length === 0) {
 		return <BuiltIn {...props} />;
 	}
-
-	const active = playing || busy;
 	return (
-		<span className={styles.foot}>
+		<>
 			<BuiltIn {...props} />
-			<button
-				type="button"
-				className={styles.button}
-				onClick={() => {
-					if (active) {
-						stop();
-					} else {
-						void play();
-					}
-				}}
-			>
-				{active ? "Stop" : error ? "Retry" : "Listen"}
-			</button>
-			{error ? (
+			{handsFree && error ? (
 				<span role="alert" className={styles.error}>
 					{error}
 				</span>
 			) : null}
-		</span>
+		</>
 	);
 }
 
@@ -545,6 +565,6 @@ export default defineFacet((_host, self) => {
 		part: handsFreePlugin.id("controls"),
 		component: HandsFreeControls,
 	});
-	self.contribute(Components, [componentOf(AnswerFoot, ListenFoot, { replaces: true })]);
+	self.contribute(Components, [componentOf(AnswerFoot, AutoReadFoot, { replaces: true })]);
 	self.contribute(Translations, messages.translations);
 });

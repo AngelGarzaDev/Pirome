@@ -5,25 +5,31 @@ see only the conversation while you're away from the screen.
 
 This plugin absorbs the former **Voice** (dictation + read-aloud) and **Show
 filter** (transcript filtering) plugins and keeps only what a hands-free
-coding experience needs. Everything else — the three-way Show switch, the
-standalone Listen buttons as the primary path — is gone.
+coding experience needs. Everything else — the three-way Show switch and
+per-answer Listen buttons — is gone.
 
 ## What it does
 
-- **Hands-free toggle** — a pill button beside Send, where Dictate used to sit. Tap it on and:
+- **Hands-free toggle** — a pill button beside Send, where Dictate used to sit. Tap
+  it on and, in that same tap, the microphone begins listening:
   - the transcript hides everything but the conversation (your messages and
     the answers); thinking, tool work, and markers disappear until you tap
     it off;
   - each finished answer is read aloud automatically, once.
-  Tap it off and the full transcript comes back. The choice is remembered in
-  this browser, for every chat.
+  Speak, then tap **Stop** (the Dictate button while recording) to put your
+  words at the cursor. There is no Listen button on replies in either mode —
+  automatic read-aloud while hands-free is on is the only way replies are
+  spoken. Tap hands-free off and the full transcript comes back, listening
+  stops, and any reply being read aloud stops. The choice is remembered in
+  this browser, for every chat — but remembering it does not start the
+  microphone on its own; the tap does.
 - **Dictate** — while hands-free is on, a Dictate button sits beside the
-  toggle: speak, stop, and your words appear at the cursor ready to edit or
-  send. Recording happens in your browser; nothing is sent until you stop.
-  While hands-free is off there is no Dictate button at all — typing is
-  manual, by design: no in-between.
-- **Listen** — every reply also keeps its Listen/Stop button for reading it
-  aloud on demand, in chunks.
+  toggle: it reads **Stop** while a clip is recording. The first clip starts
+  on the hands-free tap itself; tap Dictate again for each later one, and
+  your words appear at the cursor ready to edit or send. Recording happens
+  in your browser; nothing is sent until you stop. While hands-free is off
+  there is no Dictate button at all — typing is manual, by design: no
+  in-between.
 - **Big approve/deny buttons** — actions that require a person's consent
   (the GitHub plugin's push approval) keep requiring a **physical tap**,
   never a voice command, but the buttons are large enough to hit without
@@ -66,8 +72,9 @@ set up speech services first.
   browser across chats, and flipping it is a tap on the toggle beside Send.
 - Approvals are never voice-granted. A noisy street cannot approve a push;
   only a person's tap on the large Approve/Deny buttons can.
-- Only signed-in people can dictate or listen. Turning this plugin off in
-  Plugins settings removes the toggle, the buttons, and the speech routes.
+- Only signed-in people can dictate or hear replies read aloud. Turning this
+  plugin off in Plugins settings removes the toggle, the buttons, and the
+  speech routes.
 
 ## Migrating from Voice / Show filter
 

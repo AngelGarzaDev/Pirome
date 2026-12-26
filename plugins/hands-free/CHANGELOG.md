@@ -4,6 +4,11 @@
 
 - Renamed `angel.hands-free` → `pirome.hands-free`. The seeded Speech settings thing starts empty under
   the new name; re-enter them under Settings → Speech once. The browser mode key changes with the name.
+- Hands-free now begins listening on the same tap that turns it on, instead of
+  needing a second tap on Dictate; tap it off to stop listening (or read-aloud).
+- Removed the per-answer Listen button everywhere, in both modes. Finished
+  answers are still read aloud automatically while hands-free is on — that is
+  now the only way replies are spoken.
 
 ## [0.1.0]
 
