@@ -4,16 +4,10 @@
  * pulse does. The blocked rules live here, in the bundled stylesheet, because the page's CSP
  * (`style-src 'self'`) refuses inline <style> elements: web.tsx annotates the coding app's row elements
  * with the `.blocked` class and these rules do the rest — inside a blocked row the mark's own spin stops
- * and the whole mark (or header bubble) pulses instead.
+ * and the lead icon and the whole mark (or header bubble) pulse instead. The stamp is the row's own line
+ * and these rules stay inside it: a place's folder is a lead icon, but no other row's icons, and none of
+ * the row's access, opens-in or menu icons, ever pulse.
  */
-
-.blocked svg {
-	animation: pulseGlow 1.4s ease-in-out infinite;
-}
-
-.blocked svg * {
-	animation: none;
-}
 
 .blocked [data-session-mark],
 .blocked[data-session-mark] {
@@ -47,6 +41,23 @@
 		radial-gradient(circle at 65% 77%, var(--pulse-dot) var(--pulse-dot-size), transparent var(--pulse-dot-edge));
 }
 
+/* The row line's lead only: a place's folder, a session's fold. The line's first child is its lead (or,
+   with no lead, its link, whose only icon is the opens-in one after the name). */
+.blocked > :first-child svg {
+	animation: pulseGlow 1.4s ease-in-out infinite;
+}
+
+.blocked > :first-child svg * {
+	animation: none;
+}
+
+/* A folded session's fold has only its chevron, which the rail shows only while hovered, focused, open or
+   touch-only: show it on a blocked row, so the lead pulse above has something to light. (A place's fold
+   holds its folder beside the chevron, never this alone.) */
+.blocked > :first-child[aria-expanded="false"] > :only-child {
+	display: inline-flex;
+}
+
 /* A light on and off: opacity only, no growth — the mark stays put and blinks. */
 @keyframes pulseGlow {
 	0%,
@@ -59,9 +70,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.blocked svg,
 	.blocked [data-session-mark],
-	.blocked[data-session-mark] {
+	.blocked[data-session-mark],
+	.blocked > :first-child svg {
 		animation: none;
 	}
 }
