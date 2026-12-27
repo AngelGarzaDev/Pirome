@@ -57,7 +57,8 @@ import { githubPlugin } from "./plugin.ts";
 /** Where a conversation works now (`OpenHarness.location`); none when it works nowhere. */
 type LocationOf = (conversation: ConversationId, context: Context) => Promise<Location | undefined>;
 
-const FROM = "`credential` from the things the session holds, or a make's answer";
+const FROM =
+	"`credential` is that credential thing's id (from the things the session holds, or a make's answer); `repo` is its paired `owner/repo`";
 
 export default defineFacet((host, self) => {
 	contribute(host, githubPlugin.id("agent"), (agent) => {
@@ -66,7 +67,7 @@ export default defineFacet((host, self) => {
 			harness.value?.location(conversationKey(conversation), context);
 		thingTools(agent, CredentialKind, {
 			description:
-				"GitHub credentials: read paired repositories, open/close issues and pull requests, merge pull requests, and push through proposals a person approves. Tokens stay in Pi's vault; bash has none.",
+				"GitHub credentials: never push with bash (it has no token) — commit, bundle one branch (`git bundle create`), proposePush, then an approved push; pushable branches are `main` or `agent/<name>-<task>`, fast-forward only. Also read paired repositories, list/open/close issues and pull requests, and merge PRs. Tokens stay in Pi's vault.",
 			tools: () => [readRepo(), listIssues(), open(), close(), merge(), proposePush(locationOf), push()],
 			hooks: [pushGate],
 		});
@@ -174,7 +175,7 @@ function close() {
 function merge() {
 	return defineTool({
 		name: "merge",
-		description: `Merges a pull request on a paired repository (${FROM}). Answers whether it merged and the merge commit.`,
+		description: `Merges an open pull request on a paired repository (${FROM}). Answers whether it merged and the merge commit.`,
 		parameters: obj({
 			credential: str({ min: 1 }),
 			repo: RepoRef,
@@ -200,10 +201,7 @@ function merge() {
 function proposePush(locationOf: LocationOf) {
 	return defineTool({
 		name: "propose-push",
-		description:
-			`Proposes pushing a branch of a paired repository. First commit your work, then make the bundle with bash ` +
-			"(`git bundle create <path> <branch>`), and pass its path here relative to the session's folder. " +
-			`Answers what the push would send (tip, commits, files); nothing is pushed until the push tool's proposal is approved (${FROM}). Never push with bash: it has no token.`,
+		description: `Proposes pushing one branch of a paired repository (main or agent/<name>-<task> only, fast-forward only). First commit your work, bundle that branch alone with bash (git bundle create <path> <branch>), and pass its path relative to the session's folder. Answers tip, remote tip, commits and files; nothing pushes until the push tool's proposal is approved (${FROM}). Never push with bash: it has no token.`,
 		parameters: obj({
 			credential: str({ min: 1 }),
 			repo: RepoRef,
@@ -248,7 +246,7 @@ function proposePush(locationOf: LocationOf) {
 function push() {
 	return defineTool({
 		name: "push",
-		description: `Pushes a proposal from proposePush to GitHub (${FROM}). A person is asked to approve the exact commits and files first; the call waits for their answer. Bash cannot push: it has no token.`,
+		description: `Pushes a proposePush proposal to GitHub once a person approves its exact commits and files (the call waits for their answer). Bash cannot push: it has no token (${FROM}).`,
 		parameters: obj({ credential: str({ min: 1 }), proposal: str({ min: 1 }) }),
 		structuredOutputSchema: obj({ message: str() }),
 		execute: async ({ credential, proposal }, _api, context) =>

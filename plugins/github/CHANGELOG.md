@@ -2,6 +2,10 @@
 
 ### Changed
 
+- Tool descriptions front-load the push workflow and its rules (never push with bash — it has no token;
+  commit, bundle one branch, propose, approved push; `main` or `agent/<name>-<task>` branches only,
+  fast-forward; `credential` is the credential thing's id and `repo` its paired `owner/repo`), so an
+  agent learns the flow from the description alone instead of from a refused bash push.
 - Renamed `angel.github` → `pirome.github` (the repo's name). Stored data under the old name (the
   credential thing, its vault adoption) does not carry over: make a fresh GitHub credential, sign in
   again, and re-list the paired repositories.
