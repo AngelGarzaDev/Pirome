@@ -44,8 +44,10 @@ durable record.
 The pulse itself needs a word: the coding app's own rail-rows entry is the one in effect for sessions
 (registries keep the first contribution per kind), and the mark token never receives the row — so no
 sanctioned hook can pulse a session row's icon. The watcher therefore annotates the row element the rail
-already stamps (`data-coding-row`) with a pulse class, kept current by a mutation observer as rows mount.
-That is a contained fallback, not a fork: if Roam ever composes row looks per-field, this becomes a
+already stamps (`data-coding-row`) with a pulse class on that row's own line only — bounded at the row's
+rail item, so an idle blocked session (which draws no mark to find) can never stamp a container shared by
+every row; the pulse then lights only the row's lead icon and its mark. Kept current by a mutation observer
+as rows mount. That is a contained fallback, not a fork: if Roam ever composes row looks per-field, this becomes a
 `CodingRailRows` icon. A finished alert, likewise, only comes from sessions in the rail's open levels.
 Sound is deliberately absent in v1.
 

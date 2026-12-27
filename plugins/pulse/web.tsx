@@ -146,21 +146,7 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>, focu
 		let frame = 0;
 		const apply = () => {
 			frame = 0;
-			clearPulseAnnotation();
-			for (const id of ids) {
-				// The row container holding the status mark (the link's own parent is only the name's cell;
-				// the mark stands at the row's end, outside it): climb until the mark is inside.
-				let el: HTMLElement | null = document.querySelector(`[data-coding-row="${id}"]`)?.parentElement ?? null;
-				for (let depth = 0; el !== null && depth < 8 && el.querySelector("[data-session-mark]") === null; depth++) {
-					el = el.parentElement;
-				}
-				el?.classList.add(PULSE_CLASS);
-			}
-			if (focused !== undefined && ids.has(focused)) {
-				document.querySelectorAll("[data-session-mark]").forEach((el) => {
-					el.classList.add(PULSE_CLASS);
-				});
-			}
+			annotateBlockedRows(ids, focused);
 		};
 		const schedule = () => {
 			if (frame === 0) frame = requestAnimationFrame(apply);
@@ -174,6 +160,52 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>, focu
 			clearPulseAnnotation();
 		};
 	}, [on, key, focused]);
+}
+
+/**
+ * One annotation pass (exported for its page test): clear the last pass's stamps, then stamp each blocked
+ * session's own rail-row line, and — while the blocked session is the one on screen — its own status marks
+ * (its rail row's and its header's, never another session's rail mark).
+ */
+export function annotateBlockedRows(ids: ReadonlySet<string>, focused: SessionId | undefined): void {
+	clearPulseAnnotation();
+	for (const id of ids) {
+		const link = document.querySelector(`[data-coding-row="${id}"]`);
+		if (link !== null) rowLineOf(link)?.classList.add(PULSE_CLASS);
+	}
+	if (focused !== undefined && ids.has(focused)) {
+		for (const el of document.querySelectorAll("[data-session-mark]")) {
+			// A rail mark belongs to its row's item; a header mark stands outside every item.
+			const item = el.closest("li");
+			const owner =
+				item?.getAttribute("data-coding-item") ?? item?.getAttribute("data-coding-pinned-item") ?? undefined;
+			if (owner === undefined || owner === focused) el.classList.add(PULSE_CLASS);
+		}
+	}
+}
+
+/**
+ * A rail row link's own line: the outermost element below the row's rail item (the `<li>` the coding rail
+ * stamps per row, pinned rows included) on the path to the link — the one line holding its lead, its name
+ * and its end mark, never the item, its level below, or any container above the row. The bound matters: a
+ * blocked session that is idle draws no mark at all, so searching ancestors for any mark escapes its row
+ * and stamps a container shared by other rows, pulsing their icons too. With no item (a replaced row look
+ * drawing no `<li>`), the nearest ancestor holding only this row is the bound instead.
+ */
+function rowLineOf(link: Element): Element | null {
+	const item = link.closest("li");
+	if (item !== null) {
+		let el: Element = link;
+		while (el.parentElement !== null && el.parentElement !== item) {
+			el = el.parentElement;
+		}
+		return el.parentElement === item ? el : null;
+	}
+	let el = link.parentElement;
+	while (el !== null && el.querySelectorAll("[data-coding-row]").length > 1) {
+		el = el.parentElement;
+	}
+	return el;
 }
 
 /** While the tab is hidden with sessions blocked on the person, its title carries the count; restored when it clears or shows. */
