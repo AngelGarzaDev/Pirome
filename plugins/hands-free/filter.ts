@@ -4,12 +4,23 @@
 // off restores every row. Ported from the former Show filter plugin, reduced from three modes to this
 // one posture: hands-free is binary. Rows are the wrappers carrying `data-row-key` inside the
 // conversation's `section[data-transcript]`; no re-render, the caller reapplies as rows arrive.
+//
+// One exception: a row holding a request card addressed to a person (a harness question, a push approval,
+// an elevation or make ask) stays visible. It is not work noise — the run is parked on that person's tap,
+// so hiding it hides the very thing hands-free exists to surface. Roam stores every such card as the
+// `pi.things.request` entry (sessions request delivery), and the transcript wraps an entry in
+// `data-transcript-entry={kind}` (transcript entry row); a card row carries no user/answer marker.
 
 /** Whether a row wrapper is conversation (a user or answer row, by the markers the transcript draws). */
 export function isConversationRow(wrapper: Element): boolean {
 	return (
 		wrapper.querySelector("[data-transcript-user],[data-transcript-answer],[data-transcript-answer-foot]") !== null
 	);
+}
+
+/** Whether a row wrapper holds a request card a person must see or answer (`pi.things.request` entries). */
+export function isRequestRow(wrapper: Element): boolean {
+	return wrapper.querySelector('[data-transcript-entry="pi.things.request"]') !== null;
 }
 
 /** The transcript sections on the page showing `conversation` (a page can hold several panes). */
@@ -19,10 +30,11 @@ export function transcriptSections(doc: Document, conversation: string): Element
 	);
 }
 
-/** Shows only conversation rows in one transcript section when `on`, every row when off. */
+/** Shows only conversation and request rows in one transcript section when `on`, every row when off. */
 export function applyHandsFree(section: Element, on: boolean): void {
 	for (const wrapper of Array.from(section.querySelectorAll("[data-row-key]"))) {
-		(wrapper as HTMLElement).style.display = on && !isConversationRow(wrapper) ? "none" : "";
+		(wrapper as HTMLElement).style.display =
+			on && !isConversationRow(wrapper) && !isRequestRow(wrapper) ? "none" : "";
 	}
 }
 
