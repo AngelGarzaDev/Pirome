@@ -160,8 +160,9 @@ export const CredentialKind = githubPlugin.thing("credential", {
 			Merged,
 		),
 		/**
-		 * Proposes pushing `branch` of `repo` from `bundle` (a `git bundle` of that one branch, made in the
-		 * session's checkout): answers what it would send. Fast-forwards only; nothing is pushed here.
+		 * Proposes pushing `branch` (`main` or `agent/<name>-<task>` only) of `repo` from `bundle` (a `git
+		 * bundle` of that one branch, made in the session's checkout): answers what it would send.
+		 * Fast-forwards only; nothing is pushed here.
 		 */
 		proposePush: method(
 			obj({ repo: RepoRef, branch: str({ min: 1, max: 80 }), bundle: bytes({ max: BUNDLE_MAX }) }),
