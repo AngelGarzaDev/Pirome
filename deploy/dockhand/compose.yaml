@@ -1,0 +1,105 @@
+# Dockhand MCP — two instances in one stack: reads on a least-privilege
+# credential, writes on an admin credential, in two separate processes.
+#
+# Why one stack and not two: the separation that matters is process,
+# credential, and registered tool set — all three are per-service here.
+# A second stack would only duplicate the lifecycle (two version pins to
+# bump, two starts/stops in Dockhand) for no security gain: both stacks
+# would still run on the same daemon and host. Split into two stacks
+# only if the write instance must live on a different host/daemon, or
+# you want to stop it independently of reads.
+#
+# Pair this with the dockhand-approvals plugin in Pi Roam: reads pass
+# here by registration (the read instance registers none of the writes),
+# writes exist only on the write instance, and the plugin gates them
+# there. Neither instance alone is the whole surface.
+#
+# Before the first start: fill in .env (see .env.example) — the stack
+# refuses to start while a required secret is unset. In Dockhand, set
+# the same values in the stack's environment panel instead of a .env file.
+name: dockhand-mcp
+
+services:
+  mcp-dockhand-read:
+    # Pin by tag or digest via MCP_DOCKHAND_IMAGE in .env; both services
+    # share the one variable so they can never drift apart silently.
+    image: ${MCP_DOCKHAND_IMAGE:-ghcr.io/strausmann/mcp-dockhand:latest}
+    container_name: mcp-dockhand-read
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      # Upstream's own probe (127.0.0.1, not localhost — Alpine/musl IPv6 issue).
+      test: ["CMD", "node", "dist/healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    ports:
+      # Loopback only, always: Pi Roam reaches this from the host. Never
+      # publish it LAN-wide — the bearer token is not a network boundary.
+      - "127.0.0.1:${MCP_READ_PORT:-8081}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+      DOCKHAND_URL: ${DOCKHAND_URL:?Set DOCKHAND_URL in .env first — see .env.example}
+      # The least-privilege Dockhand credential: a dedicated read-only
+      # account/token if your Dockhand edition has roles (see README.md
+      # for the Free Edition caveat). Never the admin token.
+      DOCKHAND_API_TOKEN: ${DOCKHAND_READ_TOKEN:?Set DOCKHAND_READ_TOKEN in .env first — see .env.example}
+      # Read-only mode registers only tools that change nothing.
+      MCP_READ_ONLY: "true"
+      # Secret-returning reads are not registered at all, on top of the
+      # read-only registration. Upstream refuses to start if an entry
+      # matches no tool in its version — remove any name yours lacks.
+      MCP_TOOLS_DENY: ${MCP_READ_TOOLS_DENY:-get_stack_env_raw,get_git_stack_env_files,list_git_credentials,get_git_credential,list_auth_tokens,list_hawser_tokens,list_secret_providers,get_secret_provider,get_default_secret_provider}
+      # This instance's own transport secret (Authorization: Bearer on
+      # every /mcp request). Distinct from the write instance's, always.
+      MCP_AUTH_TOKEN: ${MCP_READ_AUTH_TOKEN:?Set MCP_READ_AUTH_TOKEN in .env first — see .env.example}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+
+  mcp-dockhand-write:
+    image: ${MCP_DOCKHAND_IMAGE:-ghcr.io/strausmann/mcp-dockhand:latest}
+    container_name: mcp-dockhand-write
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "dist/healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    ports:
+      - "127.0.0.1:${MCP_WRITE_PORT:-8082}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+      DOCKHAND_URL: ${DOCKHAND_URL:?Set DOCKHAND_URL in .env first — see .env.example}
+      # The admin credential, only here: this process registers only the
+      # write tools named below, and the approvals plugin gates them.
+      DOCKHAND_API_TOKEN: ${DOCKHAND_WRITE_TOKEN:?Set DOCKHAND_WRITE_TOKEN in .env first — see .env.example}
+      MCP_READ_ONLY: "false"
+      # Exact names only — the writes this instance registers at all.
+      # Widening this list widens what an agent can reach (the approvals
+      # gate still asks per call); narrowing it shrinks the surface
+      # even if the gate is ever off.
+      MCP_TOOLS_ALLOW: ${MCP_WRITE_TOOLS_ALLOW:-start_container,stop_container,restart_container,start_stack,stop_stack,restart_stack,create_stack,update_stack_compose,pull_image,update_container,scan_image,exec_container}
+      MCP_AUTH_TOKEN: ${MCP_WRITE_AUTH_TOKEN:?Set MCP_WRITE_AUTH_TOKEN in .env first — see .env.example}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
