@@ -15,7 +15,7 @@ import { type GithubRepo, isPushBranch, Refusal, redact, tokenGitConfig } from "
 /** How long a proposal (and its bundle on this server) waits to be pushed. */
 export const PROPOSAL_MS = 24 * 60 * 60 * 1000;
 
-/** Git's well-known empty tree: diffing against it lists every file of a first push. */
+/** Git's well-known empty tree: diffing against it lists every file of a first push into an empty repository. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /** A proposal being kept: its summary for the person, and where its bundle waits on this server. */
@@ -54,6 +54,64 @@ function refused(error: unknown, token: string): Refusal {
 			? String((error as { stderr: unknown }).stderr)
 			: String(error);
 	return new Refusal(redact(`git failed: ${stderr.trim().split("\n")[0] ?? "unknown error"}`, token).slice(0, 400));
+}
+
+/** A branch name safe to fetch and name in an API path, or `undefined` (the caller falls back to `main`). */
+function branchName(value: unknown): string | undefined {
+	return typeof value === "string" &&
+		/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) &&
+		!value.includes("..") &&
+		!value.endsWith("/") &&
+		!value.endsWith(".lock")
+		? value
+		: undefined;
+}
+
+/**
+ * The merge-base a first push is scoped at: the shared history of the bundle's tip and the repository's default
+ * branch (fetched into the mirror with the token in the environment, to github.com alone). `undefined` only when
+ * the repository has no default branch to scope against yet — a first push into an empty repository. A default
+ * branch that exists but cannot be read, or shares no history with the tip, refuses the proposal: listing the
+ * whole tree against the empty tree would ask a person to approve commits and files already on GitHub.
+ */
+async function firstPushBaseOf(
+	repo: GithubRepo,
+	branch: string,
+	mirror: string,
+	tip: string,
+	token: string,
+	fetchImpl: FetchFn,
+): Promise<string | undefined> {
+	const info = await githubTry(token, `/repos/${repo.owner}/${repo.repo}`, fetchImpl);
+	const named =
+		info.ok && typeof info.value === "object" && info.value !== null && "default_branch" in info.value
+			? branchName(info.value.default_branch)
+			: undefined;
+	const defaultBranch = named ?? "main";
+	if (defaultBranch === branch) return undefined;
+	const existing = await githubTry(token, `/repos/${repo.owner}/${repo.repo}/commits/${defaultBranch}`, fetchImpl);
+	if (!existing.ok) return undefined;
+	const baseRef = "refs/pirome-base/default";
+	const env = tokenGitConfig(repo.remoteUrl, token);
+	try {
+		await git(
+			["-C", mirror, "fetch", "-q", "--no-tags", repo.remoteUrl, `refs/heads/${defaultBranch}:${baseRef}`],
+			env === undefined ? {} : { env },
+		);
+	} catch (error) {
+		const detail = refused(error, token).message.replace(/^git failed: /, "");
+		throw new Refusal(
+			`${repo.key}: could not read ${defaultBranch} to scope this first push (${detail}). Nothing was pushed.`,
+		);
+	}
+	const base = (
+		await git(["-C", mirror, "merge-base", baseRef, tip]).catch(() => {
+			throw new Refusal(
+				`${repo.key} (${branch}) shares no history with ${defaultBranch} that this proposal can read. Start the branch from ${defaultBranch} (or make a full-branch bundle) and propose again. Nothing was pushed.`,
+			);
+		})
+	).trim();
+	return base === "" ? undefined : base;
 }
 
 /**
@@ -119,10 +177,22 @@ export async function proposePush(
 				);
 			}
 		}
-		const from = remoteTip ?? EMPTY_TREE;
-		const countText = await git(["-C", mirror, "rev-list", "--count", `${from}..${tip}`]);
+		// A first push has no remote branch to diff against. Diffing the empty tree would list the branch's whole
+		// ancestry and tree — including everything already on the default branch — so scope a first push at its
+		// merge-base with the repository's default branch instead, and refuse one that shares no history with it.
+		// The empty tree remains only for a first push into a repository with no default branch yet.
+		let from = remoteTip;
+		let firstPushBase: string | undefined;
+		if (from === undefined) {
+			firstPushBase = await firstPushBaseOf(repo, branch, mirror, tip, token, fetchImpl).catch((e: unknown) => {
+				throw e instanceof Refusal ? e : refused(e, token);
+			});
+			from = firstPushBase;
+		}
+		const fromCommit = from ?? EMPTY_TREE;
+		const countText = await git(["-C", mirror, "rev-list", "--count", `${fromCommit}..${tip}`]);
 		const count = Number.parseInt(countText.trim(), 10);
-		const logText = await git(["-C", mirror, "log", "--format=%H%x00%s", `${from}..${tip}`]);
+		const logText = await git(["-C", mirror, "log", "--format=%H%x00%s", `${fromCommit}..${tip}`]);
 		const commits = logText
 			.split("\n")
 			.filter((line) => line !== "")
@@ -131,7 +201,7 @@ export async function proposePush(
 				const [sha, ...rest] = line.split("\u0000");
 				return { sha: sha ?? "", message: rest.join("\u0000") };
 			});
-		const diffText = await git(["-C", mirror, "diff", "--name-status", from, tip]);
+		const diffText = await git(["-C", mirror, "diff", "--name-status", fromCommit, tip]);
 		const files = diffText
 			.split("\n")
 			.filter((line) => line !== "")
@@ -149,6 +219,7 @@ export async function proposePush(
 				branch,
 				tip,
 				...(remoteTip === undefined ? {} : { remoteTip }),
+				...(firstPushBase === undefined ? {} : { base: firstPushBase }),
 				commits:
 					count > PROPOSAL_COMMITS_MAX
 						? [...commits, { sha: "", message: `…and ${count - PROPOSAL_COMMITS_MAX} more` }]

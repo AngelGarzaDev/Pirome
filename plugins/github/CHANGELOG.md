@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Fixed
+
+- A first-push proposal is now scoped at the branch's merge-base with the repository's default branch (named
+  as the proposal's `base`, shown on the approval card), instead of diffing against the empty tree and asking a
+  person to approve the branch's whole ancestry and tree — including everything already on GitHub. A first push
+  sharing no history with the default branch is refused rather than listed whole.
+
 ### Changed
 
 - Tool descriptions front-load the push workflow and its rules (never push with bash — it has no token;

@@ -22,6 +22,9 @@ pieces: the vault, Auth's sign-in flows, kind ticks in place of grant files, and
   branch, only `main` or `agent/<name>-<task>`, fast-forward only), and lists what it would send. The `push`
   tool's gate raises a request a person answers with those exact commits and files; only then does the server
   push, the token traveling in the environment (`GIT_CONFIG_*` extraheader) to github.com over https alone.
+  A first push of a new branch is scoped at its merge-base with the repository's default branch, so the card
+  lists only what the branch adds; a branch sharing no history with the default branch is refused rather than
+  listed whole against the empty tree.
   Proposals expire after 24 hours; a restarted Pi drops them, and the push starts from a fresh bundle.
 - **GitHub API on the server**: every call carries the token as this plugin's one request authorization,
   answered in this plugin's own words with the token (and its encoded form) taken out of any failure.
@@ -33,9 +36,9 @@ pieces: the vault, Auth's sign-in flows, kind ticks in place of grant files, and
   GitHub must accept it before the credential is made.
 - **Settings**: the token's login, the repositories (one `owner/repo` per line), **Test token** (GitHub's
   answer per repository), and **Sign in again** to replace the token.
-- **Pushing**: ask the agent to propose a push; the approval card shows the branch, both tips, and the commits
-  and files. Answering yes pushes exactly that; no (or waiting) pushes nothing. Bash cannot push — it has no
-  token — and the agent is told so.
+- **Pushing**: ask the agent to propose a push; the approval card shows the branch, both tips (or, on a first
+  push, the merge-base its changes are scoped at), and the commits and files. Answering yes pushes exactly that;
+  no (or waiting) pushes nothing. Bash cannot push — it has no token — and the agent is told so.
 
 ## Rules
 

@@ -83,8 +83,9 @@ export const FileLine = obj({ status: str(), path: str() });
 
 /**
  * What `proposePush` answers and the approval asks about: the branch's tip, the remote tip it fast-forwards
- * (absent on a first push), and the commits and files it would send. The server keeps the proposal (and its
- * bundle) until it is pushed or it expires (24 hours).
+ * (absent on a first push), the merge-base a first push was scoped at (absent when there is no remote branch or
+ * default branch to scope against), and the commits and files it would send. The server keeps the proposal (and
+ * its bundle) until it is pushed or it expires (24 hours).
  */
 export const PushProposal = obj({
 	id: str({ min: 1 }),
@@ -92,6 +93,7 @@ export const PushProposal = obj({
 	branch: str(),
 	tip: str(),
 	remoteTip: opt(str()),
+	base: opt(str()),
 	commits: arr(CommitLine),
 	files: arr(FileLine),
 });
