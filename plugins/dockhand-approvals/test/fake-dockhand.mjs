@@ -20,8 +20,21 @@ const TOOLS = [
 		description: "Create a stack (fake).",
 		inputSchema: {
 			type: "object",
-			properties: { environmentId: { type: "number" }, name: { type: "string" } },
+			properties: {
+				environmentId: { type: "number" },
+				name: { type: "string" },
+				compose: { type: "string" },
+			},
 			required: ["environmentId", "name"],
+		},
+	},
+	{
+		name: "exec_container",
+		description: "Exec in a container (fake, write).",
+		inputSchema: {
+			type: "object",
+			properties: { environmentId: { type: "number" }, containerId: { type: "string" } },
+			required: ["environmentId", "containerId"],
 		},
 	},
 	{

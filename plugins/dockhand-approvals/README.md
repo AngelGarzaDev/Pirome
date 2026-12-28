@@ -16,8 +16,12 @@ The gate can only gate tools that exist. The upstream `mcp-dockhand` server runs
 the mcp-dockhand stack's environment:
 
 ```text
-MCP_TOOLS_ALLOW=start_container,stop_container,restart_container,start_stack,stop_stack,restart_stack,create_stack,update_stack_compose,pull_image,update_container,scan_image
+MCP_TOOLS_ALLOW=start_container,stop_container,restart_container,start_stack,stop_stack,restart_stack,create_stack,update_stack_compose,pull_image,update_container,scan_image,exec_container
 ```
+
+Registering more write tools later needs no matching plugin change — the gate below is on by default
+for every tool that is not a known read — but re-admit deliberately all the same: registration decides
+what an agent can reach at all, and the gate is the only thing standing between an `ask` and a call.
 
 That change is Angel's, made in the Dockhand stack — this plugin never widens MCP registration itself. Until it
 is made (and the stack redeployed), installing the plugin has no observable effect: there are no registered
@@ -36,14 +40,19 @@ edit it; people and agents can read it (holding it is what installs the gate, so
 
 A call is gated when it is:
 
-- a built-in write tool (`start_container`, `stop_container`, `restart_container`, `start_stack`,
-  `stop_stack`, `restart_stack`, `create_stack`, `update_stack_compose`, `pull_image`, `update_container`,
-  `scan_image`), or
-- any Dockhand tool a rule names (a pattern that matches it).
+- any Dockhand tool that is not a known read-only tool, or
+- a known read a rule names (a pattern that matches it) — a rule can gate a read too, deliberately.
 
-Everything else — `list_containers` and every other read — returns immediately. The installed name is matched as
-Pi names MCP tools, `mcp__Dockhand__<tool>` (the server segment case-insensitively, hash suffix tolerated), the
-same name in a codemode script's nested calls.
+"Known read" is mcp-dockhand's own published read/write classification (a GET with no side effect, a local
+diagnostic, or a validate-only POST), snapshotted into `READ_TOOLS` in `rules.ts`. A tool the list does not
+know — a write tool added upstream after the snapshot, one this plugin has never heard of — is gated:
+unclassified counts as write, the same rule mcp-dockhand's read-only mode follows, so growing the server's
+registration never silently outgrows the gate. The cost is friction in the other direction: a tool upstream
+later classifies read-only asks here until the snapshot catches up. Everything not gated — known reads no rule
+names, `list_containers` above all — returns immediately. The installed name is matched as Pi names MCP tools,
+`mcp__Dockhand__<tool>` (any server alias starting with `dockhand`, case-insensitively — hash suffixes and
+numbered siblings included; the whole prefix family errs toward gating a look-alike server), the same name in a
+codemode script's nested calls.
 
 ## The rules
 
@@ -55,21 +64,28 @@ otherwise allow|ask|deny
 ```
 
 - `*` in a pattern matches any text (`*_stack` matches the stack tools; patterns match bare tool names).
-- `environment=` narrows a rule to a call's environment (its `environmentId` argument). A narrowed rule beats an
-  unnarrowed one for that environment — `allow restart_container environment=3` alongside the broad
-  `ask restart_container` auto-allows env 3 and still asks elsewhere. A call carrying no environment never
-  matches a narrowed rule.
-- The strictest verdict wins across rules things (deny over ask over allow); within a tier, deny over ask over
-  allow. With several rules things held, each must allow a call.
-- `otherwise` decides a gated tool no rule matches. It never gates anything by itself: read tools pass whatever
-  it says.
+- `environment=` narrows a rule to a call's environment (its `environmentId` argument — the one spelling
+  mcp-dockhand's tools carry; no other key is consulted, so a decoy argument can't steer it). A narrowed rule
+  beats an unnarrowed one for that environment — `allow restart_container environment=3` alongside the broad
+  `ask restart_container` auto-allows env 3 and still asks elsewhere, and a narrowed rule can likewise soften a
+  broad `deny` for its environment only. That exception is the tier system's purpose; write it knowingly. A
+  call carrying no environment never matches a narrowed rule.
+- The strictest verdict wins across rules things (deny over ask over allow); within a text, narrowed rules
+  form the first tier and unnarrowed rules the second, deny over ask over allow inside each tier. With several
+  rules things held, each must allow a call.
+- `otherwise` decides a gated tool no rule matches. It does not gate anything by itself: a known read no rule
+  names passes whatever it says, and a write tool is gated before `otherwise` is ever consulted.
+- A text with lines that aren't rules (a mistyped verdict, a second `otherwise`) cannot be saved or made with:
+  the server refuses it, naming the lines. The gate would skip such lines, so accepting them would silently
+  lose the rule they meant to be.
 
-The seeded default asks about every built-in write tool and auto-approves nothing. **Adding a tool to the gate
-is a rules edit, not a code change:** one `ask <tool>` line gates it (its verdict may be allow or deny). That is
-how a later wave (`deploy_git_stack`, even `exec_container`) joins — `exec_container` is deliberately not
-gated by default; add `ask exec_container` when its turn comes. An already-created rules thing keeps its text:
-add `ask create_stack` and `ask update_stack_compose` lines to it (with the seeded `otherwise ask` they are
-gated and asked about either way, but explicit lines survive a later `otherwise` change). Rules are a
+The seeded default is just `otherwise ask` and auto-approves nothing: every gated tool (every non-read)
+is asked about. **Adding a read tool to the gate is a rules edit, not a code change:** one `ask <tool>` line
+gates it (its verdict may be allow or deny). A write tool needs no line — it is gated by default, `exec_container`
+and `run_container_exec` included. An already-created rules thing keeps its text and keeps working: its seeded
+`otherwise ask` still covers every write tool, old explicit `ask` lines included, with no edit needed. One
+migration does matter: a text someone changed to `otherwise allow` now auto-allows write tools it never named
+(they are gated, and `otherwise` decides them) — review such a text before trusting it. Rules are a
 convenience, not a sandbox: an `allow` is a standing yes for every matching call in every session below the
 rules thing, so allow narrowly (prefer the `environment=` narrowing to a broad allow).
 
@@ -77,9 +93,14 @@ rules thing, so allow narrowly (prefer the `environment=` narrowing to a broad a
 
 An `ask` raises `pirome.dockhand-approvals.dockhand` from the parked call: Participant-or-above in the session
 may answer (the recipe's default), on the card under the call or in the Inbox. The card shows the tool, its
-environment when the call carries one, and a summary of the arguments — capped at 2,000 characters, secret-named
-values (password, token, credential, …) redacted before rendering. A call whose summary exceeds the cap is
-refused outright rather than asked about in truncated form: nobody should approve what they cannot read whole.
+environment when the call carries one, and a summary of the arguments — capped at 2,000 characters as it renders,
+secret-naming values redacted before rendering: secret-named keys, env-var pair values (including upstream's
+`isSecret`), and credential assignments inside string payloads like a compose body or raw `.env` content.
+Redaction is a naming heuristic, not a guarantee that no secret can reach the card (a novel secret spelling
+under an innocent key still could, and the raw arguments show on the call's own tool card regardless) — read
+before approving. A call whose summary exceeds the cap is refused outright rather than asked about in truncated
+form, as is a call nested past the summary's depth limit, any part of which the rendering would have to collapse
+to `[…]`: nobody should approve what they cannot read whole.
 Most built-in arguments are ids and names; `create_stack` and `update_stack_compose` can carry larger payloads,
 which is what the cap is for.
 
@@ -87,7 +108,10 @@ Parked-call care, carried over from the recipe:
 
 - The asked tool and summary are memoized in the call's task. If the arguments change after the ask (an earlier
   hook rewrote them), the call is refused: *the Dockhand arguments changed after a person was asked about it.*
-  An approval is for the arguments a person read.
+  An approval is for the arguments a person read. The protection runs one way only, though: hooks execute in
+  install order and nothing reorders them, so a hook installed *after* this gate can still rewrite the arguments
+  in the same pass the gate passes the call, and that rewrite executes unseen. Don't install argument-rewriting
+  plugins after this one.
 - If the rules change while parked and now decide without the answer, the request is withdrawn — nobody is left
   answering for a call already decided.
 - A server restart while parked settles the same call, once. Plugin-reload races re-raise the same request
@@ -104,15 +128,20 @@ changed-after-ask machinery is the recipe's, generalized from command strings to
 
 - **Taken:** the `beforeTool` gate on `ToolTask` while a rules thing is held; rules-driven allow/ask/deny with
   strictest-wins; the `notice: false` request raised from the gated call; memoized ask + changed-argument
-  refusal; rules-change withdrawal; restart-safe settlement.
+  refusal; rules-change withdrawal; restart-safe settlement. The gate's scope follows mcp-dockhand's own
+  read/write classification (upstream ADR-0003: a tool is read only when its endpoint has no side effect;
+  anything unclassified counts as write) — the read list is a snapshot of upstream's published `read` set,
+  inverted so the plugin gates by default and passes only known reads.
 - **Refused — gating by shell-command patterns:** Dockhand calls have no command line to pattern-match; the
   verdict matches the tool (and optionally its environment), and the person reads a capped, redacted argument
   summary instead of a command string.
-- **Refused — gating reads, widening registration, secret-bearing tools:** reads pass untouched (secret-returning
-  reads are `MCP_TOOLS_DENY`'s job, server-side); the plugin never touches `MCP_TOOLS_ALLOW`; a gated tool's
-  arguments reach a person only as the capped, redacted summary.
-- **Left for later, by rule edit:** `exec_container` and the second wave — no code change gates them, one line
-  does. A custom approval form beyond the default yes/no is likewise unneeded in v1.
+- **Refused — gating reads by default, widening registration, secret-bearing tools:** known reads pass untouched
+  unless a rule names them (secret-returning reads are `MCP_TOOLS_DENY`'s job, server-side); the plugin never
+  touches `MCP_TOOLS_ALLOW`; a gated tool's arguments reach a person only as the capped, redacted summary, and a
+  call that cannot be shown whole is refused instead of asked about.
+- **Refused — an admission list of write tools to gate:** enumerating today's writes fails open the day the
+  server registers a new one (`exec_container` was the standing example). The inverted default above replaces
+  it; a custom approval form beyond the default yes/no is likewise unneeded in v1.
 
 ## Develop
 
@@ -127,5 +156,5 @@ npm run test:page
 Tests: pure rules/summary units (`test/rules.test.ts`, `test/summary.test.ts`), the kind on the server
 (`test/server.test.ts`), and an end-to-end gate test (`test/e2e.test.ts`) against a fake Dockhand MCP server
 over stdio (`test/fake-dockhand.mjs`, which logs every executed call) — read passes, allow passes, ask
-parks until yes/no/decline, deny refuses, rules-relax withdraws, and a parked call settles exactly once across
-a server restart.
+parks until yes/no/decline, deny refuses, `exec_container` asks by default, an over-long call is refused
+asking nobody, rules-relax withdraws, and a parked call settles exactly once across a server restart.

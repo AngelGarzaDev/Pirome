@@ -1,6 +1,7 @@
 // The rules thing's Settings part: the rules text in a field and Save for Edit, the text for a reader. What was
 // typed stays until the server took it (a refusal leaves it to correct); a change someone else saved shows once
-// nothing typed is unsaved. Lines that are no rule are named under the field, as the gate skips them.
+// nothing typed is unsaved. Lines that are no rule are named under the field and block Save, as the server
+// refuses a text that has any (the gate would skip them, silently losing the rule they meant to be).
 import { Button, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import { ErrorLine, type ThingSettingsProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
@@ -46,7 +47,12 @@ export function RulesSettings({ held, readOnly }: ThingSettingsProps<typeof Rule
 				onChange={(event) => setDraft(event.currentTarget.value)}
 			/>
 			{problems.length === 0 ? null : <Text>{t("problems", problems.map(({ line }) => line).join(", "))}</Text>}
-			<Button data-dockhand-save disabled={draft === undefined} pending={action.pending} onClick={save}>
+			<Button
+				data-dockhand-save
+				disabled={draft === undefined || problems.length > 0}
+				pending={action.pending}
+				onClick={save}
+			>
 				{t("save")}
 			</Button>
 			<ErrorLine text={action.error} />

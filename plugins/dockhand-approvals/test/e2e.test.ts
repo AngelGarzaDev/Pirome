@@ -159,6 +159,30 @@ it("asks about a built-in write tool with no rule of its own (create_stack, othe
 	assert.deepEqual(await executed(), [{ tool: "create_stack", arguments: { environmentId: 3, name: "scratch" } }]);
 });
 
+it("asks about exec_container, gated by default though no rule names it", async () => {
+	const session = await sessionCalling("mcp__Dockhand__exec_container", { environmentId: 3, containerId: "media" });
+	const answered = send(session);
+	const request = await asked();
+	assert.deepEqual(await executed(), [], "parked until answered");
+	await as(owner, async (ctx) => (await ctx.get(Request, { request })).answer!({ answer: { allow: true } }, ctx));
+	await answered;
+	assert.deepEqual(await executed(), [
+		{ tool: "exec_container", arguments: { containerId: "media", environmentId: 3 } },
+	]);
+});
+
+it("refuses a call too long to show a person whole, asking nobody", async () => {
+	const session = await sessionCalling("mcp__Dockhand__create_stack", {
+		environmentId: 3,
+		name: "scratch",
+		compose: "x".repeat(3_000),
+	});
+	const view = await send(session);
+	assert.match(lastToolResult(view), /too long to show a person whole/);
+	assert.deepEqual(await executed(), []);
+	assert.equal(await inboxCount(), 0);
+});
+
 it("refuses an asked-about write once the owner declines, so it never executes", async () => {
 	const session = await sessionCalling("mcp__Dockhand__restart_container", { environmentId: 3, containerId: "media" });
 	const answered = send(session);

@@ -7,8 +7,8 @@
 // - `DockhandApproval` (`pirome.dockhand-approvals.dockhand`): the request a person answers on its card or in the
 //   Inbox: run this Dockhand action, yes or no. Raised by the gate from the call it parks, so its card shows under
 //   that call; `notice: false`: its settlement wakes the parked call (`RequestSettled`) instead of starting a turn.
-//   Its input is the tool, a capped summary of the arguments (never a secret), the environment when the call
-//   carries one, and the rule that asked.
+//   Its input is the tool, a capped summary of the arguments (secret-naming values replaced; `summary.ts` says
+//   how far that promise goes), the environment when the call carries one, and the rule that asked.
 
 import { admin, bool, method, obj, opt, participant, str, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
