@@ -57,6 +57,25 @@ describe("summarizeArguments", () => {
 		assert.match(shown, /SERVICE_NAME=web/);
 	});
 
+	it("redacts PEM blocks, JWTs, dh_ tokens and long credential-shaped strings, but keeps hex ids", () => {
+		// Innocuous key names throughout: only the string scrubbing can catch these.
+		const shown = summarizeArguments({
+			content: "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg-secret\n-----END PRIVATE KEY-----",
+			note: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart",
+			remark: "dh_abcdefghijklmnopqrstuvwxyz0123456789",
+			blob: "payload AbCxyzGHIJ0123456789AbCxyzGHIJ0123456789 tail",
+			containerId: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		});
+		for (const secret of [
+			"MIIEvQIBADANBg-secret",
+			"eyJhbGciOiJIUzI1NiJ9",
+			"dh_abcdefghijklmnopqrstuvwxyz0123456789",
+			"AbCxyzGHIJ0123456789AbCxyzGHIJ0123456789",
+		])
+			assert.equal(shown.includes(secret), false, secret);
+		assert.match(shown, /0123456789abcdef0123456789abcdef/, "a pure-hex container id still shows");
+	});
+
 	it("renders what JSON can't say without throwing", () => {
 		assert.equal(summarizeArguments({ fn: () => 1 }), `{"fn": function}`);
 		const circular: Record<string, unknown> = {};

@@ -44,7 +44,9 @@ A call is gated when it is:
 - a known read a rule names (a pattern that matches it) — a rule can gate a read too, deliberately.
 
 "Known read" is mcp-dockhand's own published read/write classification (a GET with no side effect, a local
-diagnostic, or a validate-only POST), snapshotted into `READ_TOOLS` in `rules.ts`. A tool the list does not
+diagnostic, or a validate-only POST), snapshotted into `READ_TOOLS` in `rules.ts`; the same snapshot
+enumerates every non-read tool by name in `WRITE_TOOLS`, so coverage is auditable against upstream's table
+rather than inferred — and the unknown-counts-as-write inversion below remains the net under both lists. A tool the lists do not
 know — a write tool added upstream after the snapshot, one this plugin has never heard of — is gated:
 unclassified counts as write, the same rule mcp-dockhand's read-only mode follows, so growing the server's
 registration never silently outgrows the gate. The cost is friction in the other direction: a tool upstream
@@ -97,7 +99,9 @@ act, and a Participant who can merely read the conversation shouldn't settle it)
 in the Inbox. The card shows the tool, its
 environment when the call carries one, and a summary of the arguments — capped at 2,000 characters as it renders,
 secret-naming values redacted before rendering: secret-named keys, env-var pair values (including upstream's
-`isSecret`), and credential assignments inside string payloads like a compose body or raw `.env` content.
+`isSecret`), credential assignments inside string payloads like a compose body or raw `.env` content, PEM
+blocks, JWTs and Dockhand API tokens. The request itself expires after 24 hours (an unanswered ask settles
+expired and refuses), so its summary is not retained for the usual seven days.
 Redaction is a naming heuristic, not a guarantee that no secret can reach the card (a novel secret spelling
 under an innocent key still could, and the raw arguments show on the call's own tool card regardless) — read
 before approving. A call whose summary exceeds the cap is refused outright rather than asked about in truncated
@@ -155,8 +159,8 @@ npm test
 npm run test:page
 ```
 
-Refreshing the read list: `READ_TOOLS` in `rules.ts` snapshots mcp-dockhand's published read classification
-(pinned upstream commit in its comment). When the deployed mcp-dockhand is upgraded, run
+Refreshing the tool lists: `READ_TOOLS` and `WRITE_TOOLS` in `rules.ts` snapshot mcp-dockhand's published
+read classification (pinned upstream commit in the comment). When the deployed mcp-dockhand is upgraded, run
 `node plugins/dockhand-approvals/scripts/update-read-tools.mjs` — it fetches upstream's `docs/tools.md`,
 rewrites the list, and prints which tools changed sides; then review the diff, update the pin, and run
 `npm run verify`. Drift between refreshes fails safe (a reclassified read asks until the list catches up),

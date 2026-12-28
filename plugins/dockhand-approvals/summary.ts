@@ -6,7 +6,8 @@
 // signing key, bearer, jwt, …) are replaced before rendering; so are the values of env-var pairs (`{key, value}`
 // / `{name, value}` objects whose name looks secret-bearing, shouts in SCREAMING_SNAKE, or carries upstream's
 // own `isSecret: true`), credentials embedded in string payloads (`PASSWORD=…` lines in a compose or raw .env
-// body, `user:password@` URLs). Redaction stays a naming heuristic, not a guarantee — `create_stack` and
+// body, `user:password@` URLs, PEM blocks, JWTs, `dh_…` API tokens, long credential-shaped strings).
+// Redaction stays a heuristic, not a guarantee — `create_stack` and
 // `update_stack_compose` payloads are exactly where a novel secret spelling could still slip through, and the
 // raw arguments remain visible on the call's own tool card, which the platform already shows. Most built-in
 // tools take ids and names only; the stack payloads are what the cap and redaction are load-bearing for.
@@ -158,16 +159,30 @@ function redactedKeys(record: Record<string, unknown>): ReadonlySet<string> {
 	return redacted;
 }
 
-/** Credential assignments inside a string payload (a compose body, a raw .env file) and passwords inside URLs,
- * replaced before rendering: a secret under an innocent key like `compose` still never reaches the card. Only
- * the value goes; the line's shape (which variable, YAML or .env) stays readable. */
+/** Credential assignments inside a string payload (a compose body, a raw .env file), passwords inside URLs,
+ * PEM blocks, JWTs and Dockhand API tokens (`dh_…`), and long mixed-class token-shaped strings, replaced
+ * before rendering: a secret under an innocent key like `compose` still never reaches the card. Only the
+ * value goes; the line's shape (which variable, YAML or .env) stays readable. A pure-hex string (a Docker
+ * container id, a digest) is never token-scrubbed: the approver has to be able to tell which container a
+ * call names, and an id is not a credential. */
 function scrubString(value: string): string {
-	const lines = value.split("\n").map((line) => {
+	const withoutBlocks = value
+		.replace(/-----BEGIN [A-Z0-9 ]*-----.*?-----END [A-Z0-9 ]*-----/gs, "[redacted]")
+		.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b/g, "[redacted]")
+		.replace(/\bdh_[A-Za-z0-9_-]{16,}\b/g, "[redacted]");
+	const lines = withoutBlocks.split("\n").map((line) => {
 		const assignment = line.match(
 			/^(\s*(?:-\s*)?["']?)([A-Za-z0-9_.-]*?(?:pass|secret|token|credential|api[_-]?key|authorization|cookie|private[_-]?key|signing[_-]?key|access[_-]?key|bearer|jwt|auth|cert|ssh|encryption|dsn)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)\S.*$/i,
 		);
 		if (assignment !== null) return `${assignment[1]}${assignment[2]}${assignment[3]}[redacted]`;
 		return line;
 	});
-	return lines.join("\n").replace(/(\/\/[^/\s:@]+:)[^/\s@]+@/g, "$1[redacted]@");
+	return lines
+		.join("\n")
+		.replace(/(\/\/[^/\s:@]+:)[^/\s@]+@/g, "$1[redacted]@")
+		.replace(/[A-Za-z0-9+/=_-]{40,}/g, (token) =>
+			/^[0-9a-f]+$/i.test(token) || !(/[a-z]/.test(token) && /[A-Z]/.test(token) && /\d/.test(token))
+				? token
+				: "[redacted]",
+		);
 }
