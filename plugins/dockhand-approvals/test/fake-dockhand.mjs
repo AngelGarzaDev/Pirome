@@ -16,6 +16,15 @@ const TOOLS = [
 		},
 	},
 	{
+		name: "create_stack",
+		description: "Create a stack (fake).",
+		inputSchema: {
+			type: "object",
+			properties: { environmentId: { type: "number" }, name: { type: "string" } },
+			required: ["environmentId", "name"],
+		},
+	},
+	{
 		name: "stop_stack",
 		description: "Stop a stack (fake).",
 		inputSchema: {

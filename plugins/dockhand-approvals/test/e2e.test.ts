@@ -149,6 +149,16 @@ it("runs an asked-about write once the owner says yes", async () => {
 	assert.ok(!view.entries.some((entry) => entry.kind === "pi.things.request-status"), "no status entry");
 });
 
+it("asks about a built-in write tool with no rule of its own (create_stack, otherwise ask)", async () => {
+	const session = await sessionCalling("mcp__Dockhand__create_stack", { environmentId: 3, name: "scratch" });
+	const answered = send(session);
+	const request = await asked();
+	assert.deepEqual(await executed(), [], "parked until answered");
+	await as(owner, async (ctx) => (await ctx.get(Request, { request })).answer!({ answer: { allow: true } }, ctx));
+	await answered;
+	assert.deepEqual(await executed(), [{ tool: "create_stack", arguments: { environmentId: 3, name: "scratch" } }]);
+});
+
 it("refuses an asked-about write once the owner declines, so it never executes", async () => {
 	const session = await sessionCalling("mcp__Dockhand__restart_container", { environmentId: 3, containerId: "media" });
 	const answered = send(session);

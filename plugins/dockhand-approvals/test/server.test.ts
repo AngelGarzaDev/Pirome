@@ -1,5 +1,5 @@
 // The rules kind on the server (`kindServer`): a rules thing made without a text starts with the default rules
-// (every Tier-1 tool asked about), one made with a text starts with it, a Viewer reads it, and only an Admin of
+// (every built-in write tool asked about), one made with a text starts with it, a Viewer reads it, and only an Admin of
 // the place holds Edit and can replace it.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
