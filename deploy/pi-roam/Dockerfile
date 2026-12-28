@@ -64,7 +64,8 @@ RUN mkdir -p /data/pi/plugins /data/home/.config/pi /data/runtime \
  && chmod 0700 /data /data/pi /data/pi/plugins /data/runtime
 
 COPY entrypoint.sh /usr/local/bin/pi-roam-entrypoint
-RUN chmod 0755 /usr/local/bin/pi-roam-entrypoint
+COPY plugin-autosync.sh /usr/local/bin/plugin-autosync
+RUN chmod 0755 /usr/local/bin/pi-roam-entrypoint /usr/local/bin/plugin-autosync
 
 USER node
 ENTRYPOINT ["pi-roam-entrypoint"]

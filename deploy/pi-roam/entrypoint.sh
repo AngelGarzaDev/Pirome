@@ -13,7 +13,8 @@
 # container, e.g. `pi-roam status --dir /data/pi`.
 #
 # Bash (not sh) for one reason: `wait -n` in the supervised mode below, so
-# the entrypoint notices whichever child exits first.
+# the entrypoint notices whichever child exits first. (plugin-autosync.sh
+# is plain bash for the same image.)
 set -eu
 # Everything this Pi creates starts owner-only; the server and its session
 # tools inherit this umask.
@@ -44,6 +45,14 @@ fi
 
 if [ "$#" -eq 0 ] || [ "$1" = "server" ]; then
   [ "$#" -eq 0 ] || shift
+  # Converge plugin-source checkouts to origin before the server loads
+  # them, so a reboot (or recreate) can never silently resurrect a stale
+  # copy. A source that cannot sync (dirty tree, diverged, offline)
+  # loads as it stands and says so in the log — see plugin-autosync.sh.
+  # Never blocks the boot.
+  if [ -x /usr/local/bin/plugin-autosync ]; then
+    /usr/local/bin/plugin-autosync || echo "pi-roam-entrypoint: plugin-autosync failed; continuing with plugin sources as they stand" >&2
+  fi
   PORT="${PI_ROAM_PORT:-8799}"
   case "$PORT" in
     ''|*[!0-9]*)
