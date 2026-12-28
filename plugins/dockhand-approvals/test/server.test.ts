@@ -1,0 +1,76 @@
+// The rules kind on the server (`kindServer`): a rules thing made without a text starts with the default rules
+// (every Tier-1 tool asked about), one made with a text starts with it, a Viewer reads it, and only an Admin of
+// the place holds Edit and can replace it.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { RulesKind } from "../contract.ts";
+import { dockhandApprovalsPlugin } from "../plugin.ts";
+import { DEFAULT_RULES, parseRules } from "../rules.ts";
+import DEFAULT_SERVER from "../server.ts";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+
+let k: KindServer<typeof RulesKind>;
+beforeEach(async () => {
+	k = await kindServer({ name: dockhandApprovalsPlugin.name, root: ROOT, server: DEFAULT_SERVER }, RulesKind, context);
+});
+afterEach(() => k.close());
+
+it("starts a made rules thing from the default rules, and reads for a Viewer", async () => {
+	const ann = await k.person("Ann");
+	const made = await k.thingIn(k.pi, "Dockhand rules", {});
+	await k.role(k.pi, made, { kind: "person", person: ann.person }, "viewer");
+	await k.holding(ann, k.pi, made, async (ref, ctx) => {
+		const read = withTicks(ref, "read")!;
+		const text = await until(
+			read.rules,
+			(now) => typeof now === "string" && now !== "",
+			within("the rules text", ctx),
+		);
+		assert.equal(text, DEFAULT_RULES);
+		assert.deepEqual(parseRules(text).problems, []);
+		assert.equal(withTicks(ref, "edit"), undefined, "a Viewer holds no Edit");
+	});
+});
+
+it("starts a made rules thing from the text it was made with", async () => {
+	const made = await k.thingIn(k.pi, "Dockhand rules", { rules: "allow pull_image\notherwise ask\n" });
+	const owner = await k.person("Owner");
+	await k.holding(owner, k.pi, made, async (ref, ctx) => {
+		const read = withTicks(ref, "read")!;
+		const text = await until(
+			read.rules,
+			(now) => typeof now === "string" && now !== "",
+			within("the rules text", ctx),
+		);
+		assert.equal(text, "allow pull_image\notherwise ask\n");
+	});
+});
+
+it("lets an Admin replace the rules, and no Editor", async () => {
+	const ann = await k.person("Ann");
+	const made = await k.thingIn(k.pi, "Dockhand rules", {});
+	await k.role(k.pi, made, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, made, async (ref) => {
+		assert.equal(
+			withTicks(ref, "edit"),
+			undefined,
+			"Edit is Admin's here: an Editor cannot choose what bypasses an ask",
+		);
+	});
+	const owner = await k.person("Owner");
+	await k.role(k.pi, made, { kind: "person", person: owner.person }, "admin");
+	await k.holding(owner, k.pi, made, async (ref, ctx) => {
+		await withTicks(ref, "edit")!.setRules({ rules: "deny stop_container\notherwise ask\n" }, ctx);
+		const read = withTicks(ref, "read")!;
+		const text = await until(
+			read.rules,
+			(now) => typeof now === "string" && now.startsWith("deny"),
+			within("the new rules", ctx),
+		);
+		assert.match(text, /deny stop_container/);
+	});
+});

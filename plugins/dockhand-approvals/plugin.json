@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "pirome.dockhand-approvals",
+	"version": "0.1.0",
+	"title": "Dockhand approvals",
+	"description": "Per-action approval gate for Dockhand MCP write tools: a rules thing decides allow, ask or deny per tool (optionally per environment), and an ask parks the call until a person answers yes or no.",
+	"icon": "lock"
+}
