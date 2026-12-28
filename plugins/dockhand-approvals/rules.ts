@@ -54,7 +54,10 @@ export type Rules = {
 export type Decision = { readonly verdict: Verdict; readonly because: string };
 
 /** The Dockhand tools mcp-dockhand classifies as read-only (its published tool list: a GET with no side
- * effect, a local diagnostic, or one of the validate-only POSTs), snapshotted from upstream. Every other
+ * effect, a local diagnostic, or one of the validate-only POSTs), snapshotted from
+ * strausmann/mcp-dockhand@a205d30844d6a7abebae82d75f23aa0cef111106 (`docs/tools.md`); refresh with
+ * `node plugins/dockhand-approvals/scripts/update-read-tools.mjs` when the deployed server is upgraded —
+ * drift fails safe (below), so this is upkeep, not a race. Every other
  * Dockhand tool — each write tool, and any tool this list predates — is gated by default. A name upstream
  * later adds as read-only asks here until this list catches up: friction, never exposure. */
 export const READ_TOOLS: readonly string[] = [

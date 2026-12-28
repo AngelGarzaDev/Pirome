@@ -10,7 +10,7 @@
 //   Its input is the tool, a capped summary of the arguments (secret-naming values replaced; `summary.ts` says
 //   how far that promise goes), the environment when the call carries one, and the rule that asked.
 
-import { admin, bool, method, obj, opt, participant, str, viewer } from "@earendil-works/pi-roam/v1";
+import { admin, bool, editor, method, obj, opt, str, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { dockhandApprovalsPlugin } from "./plugin.ts";
 import { SUMMARY_MAX } from "./summary.ts";
@@ -34,7 +34,9 @@ export const RulesKind = dockhandApprovalsPlugin.thing("rules", {
 	input: obj({ rules: opt(RulesText) }),
 });
 
-/** Run this Dockhand action? A person in the session (Participant or above) answers; the first answer settles it. */
+/** Run this Dockhand action? A person in the session who may Edit there (Editor or above) answers; the first
+ * answer settles it. Approving a homelab write is a configuration-grade act, so mere Participants — who can
+ * read the card and the conversation, but not configure the place — cannot settle it. */
 export const DockhandApproval = dockhandApprovalsPlugin.request("dockhand", {
 	version: 1,
 	input: obj({
@@ -44,7 +46,7 @@ export const DockhandApproval = dockhandApprovalsPlugin.request("dockhand", {
 		because: str({ max: 400 }),
 	}),
 	answer: obj({ allow: bool() }),
-	answeredBy: { atLeast: participant },
+	answeredBy: { atLeast: editor },
 	// Raised by the session's agents, from the call the gate parks: its card shows under that call.
 	raisedBy: "agents",
 	workerRaise: true,

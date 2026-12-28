@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Who may answer an approval is raised from Participant to Editor or above in the session: settling a homelab
+  write is a configuration-grade act, so session Participants who cannot configure the place no longer can.
+
 - The gate's scope is inverted: every Dockhand tool is gated except the known read-only tools (mcp-dockhand's
   own published read classification, snapshotted in `READ_TOOLS`), so a newly registered write tool —
   `exec_container` was the standing example — is gated by default instead of passing silently. A rule naming a
