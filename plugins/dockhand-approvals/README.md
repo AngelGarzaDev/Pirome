@@ -91,8 +91,10 @@ rules thing, so allow narrowly (prefer the `environment=` narrowing to a broad a
 
 ## The approval
 
-An `ask` raises `pirome.dockhand-approvals.dockhand` from the parked call: Participant-or-above in the session
-may answer (the recipe's default), on the card under the call or in the Inbox. The card shows the tool, its
+An `ask` raises `pirome.dockhand-approvals.dockhand` from the parked call: Editor-or-above in the session
+may answer (one rung above the recipe's Participant default — approving a homelab write is a configuration-grade
+act, and a Participant who can merely read the conversation shouldn't settle it), on the card under the call or
+in the Inbox. The card shows the tool, its
 environment when the call carries one, and a summary of the arguments — capped at 2,000 characters as it renders,
 secret-naming values redacted before rendering: secret-named keys, env-var pair values (including upstream's
 `isSecret`), and credential assignments inside string payloads like a compose body or raw `.env` content.
@@ -152,6 +154,13 @@ npm run check
 npm test
 npm run test:page
 ```
+
+Refreshing the read list: `READ_TOOLS` in `rules.ts` snapshots mcp-dockhand's published read classification
+(pinned upstream commit in its comment). When the deployed mcp-dockhand is upgraded, run
+`node plugins/dockhand-approvals/scripts/update-read-tools.mjs` — it fetches upstream's `docs/tools.md`,
+rewrites the list, and prints which tools changed sides; then review the diff, update the pin, and run
+`npm run verify`. Drift between refreshes fails safe (a reclassified read asks until the list catches up),
+never open.
 
 Tests: pure rules/summary units (`test/rules.test.ts`, `test/summary.test.ts`), the kind on the server
 (`test/server.test.ts`), and an end-to-end gate test (`test/e2e.test.ts`) against a fake Dockhand MCP server

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { RulesKind } from "../contract.ts";
+import { DockhandApproval, RulesKind } from "../contract.ts";
 import { dockhandApprovalsPlugin } from "../plugin.ts";
 import { DEFAULT_RULES, parseRules } from "../rules.ts";
 import DEFAULT_SERVER from "../server.ts";
@@ -18,6 +18,10 @@ beforeEach(async () => {
 	k = await kindServer({ name: dockhandApprovalsPlugin.name, root: ROOT, server: DEFAULT_SERVER }, RulesKind, context);
 });
 afterEach(() => k.close());
+
+it("lets only an Editor or above in the session answer an approval", () => {
+	assert.equal(DockhandApproval.atLeast, "editor");
+});
 
 it("starts a made rules thing from the default rules, and reads for a Viewer", async () => {
 	const ann = await k.person("Ann");
