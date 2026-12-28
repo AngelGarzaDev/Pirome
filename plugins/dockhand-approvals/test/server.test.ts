@@ -19,8 +19,9 @@ beforeEach(async () => {
 });
 afterEach(() => k.close());
 
-it("lets only an Editor or above in the session answer an approval", () => {
+it("lets only an Editor or above in the session answer an approval, within a day", () => {
 	assert.equal(DockhandApproval.atLeast, "editor");
+	assert.equal(DockhandApproval.lasts, 86_400_000);
 });
 
 it("starts a made rules thing from the default rules, and reads for a Viewer", async () => {

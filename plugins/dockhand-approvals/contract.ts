@@ -52,6 +52,10 @@ export const DockhandApproval = dockhandApprovalsPlugin.request("dockhand", {
 	workerRaise: true,
 	// The parked call learns the answer itself (`RequestSettled`): no status entry, so no turn of its own.
 	notice: false,
+	// A day, not the seven-day default: the request record carries the argument summary, and an approval
+	// nobody has answered within a day is refused (settled expired) rather than left askable — and its
+	// summary retained — for a week.
+	lasts: 86_400_000,
 	title: messages.message("requestTitle"),
 	describe: ({ tool, argsSummary, environment }) =>
 		environment === undefined ? `${tool}: ${argsSummary}` : `${tool} on ${environment}: ${argsSummary}`,

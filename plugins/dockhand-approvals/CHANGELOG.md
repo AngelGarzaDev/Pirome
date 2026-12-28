@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- Every upstream non-read tool is now enumerated by name (`WRITE_TOOLS`, same pinned snapshot as
+  `READ_TOOLS`; the two lists partition upstream's 403 tools) and gated explicitly, with the
+  unknown-counts-as-write inversion kept as the net beneath both lists. The refresh script rewrites both.
+- String payloads also have PEM blocks, JWTs, `dh_…` API tokens, and long credential-shaped tokens scrubbed
+  (pure-hex identifiers such as Docker container ids are deliberately kept readable). Approval requests now
+  expire after 24 hours instead of the seven-day default, shortening how long a summary is retained.
+
 - Who may answer an approval is raised from Participant to Editor or above in the session: settling a homelab
   write is a configuration-grade act, so session Participants who cannot configure the place no longer can.
 

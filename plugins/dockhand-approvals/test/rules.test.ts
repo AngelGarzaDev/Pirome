@@ -1,7 +1,7 @@
 // The rules: parsing a text, which Dockhand tools the gate is on, and the verdict for a call.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_RULES, decide, dockhandTool, isGated, parseRules, READ_TOOLS } from "../rules.ts";
+import { DEFAULT_RULES, decide, dockhandTool, isGated, parseRules, READ_TOOLS, WRITE_TOOLS } from "../rules.ts";
 
 const rules = parseRules(`
 # a comment
@@ -89,6 +89,22 @@ describe("the gate's scope", () => {
 			"a pattern naming a read gates it",
 		);
 		assert.equal(isGated([parseRules("ask *\n")], "list_containers"), true, "ask * gates reads too, as written");
+	});
+
+	it("enumerates every upstream non-read tool by name, disjoint from the reads", () => {
+		assert.equal(WRITE_TOOLS.length, 247);
+		assert.equal(new Set(WRITE_TOOLS).size, WRITE_TOOLS.length, "no duplicates");
+		assert.equal(READ_TOOLS.length + WRITE_TOOLS.length, 403, "the whole upstream table");
+		for (const tool of WRITE_TOOLS) assert.equal(READ_TOOLS.includes(tool), false, tool);
+		for (const write of [
+			"exec_container",
+			"run_container_exec",
+			"delete_stack",
+			"create_stack",
+			"trigger_git_webhook",
+			"activate_license",
+		])
+			assert.ok(WRITE_TOOLS.includes(write), write);
 	});
 
 	it("classifies the tools anyone would ask about the way upstream does", () => {
