@@ -1,7 +1,7 @@
 // The rules: parsing a text, which Dockhand tools the gate is on, and the verdict for a call.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_RULES, decide, dockhandTool, isGated, parseRules, WRITE_TOOLS } from "../rules.ts";
+import { DEFAULT_RULES, decide, dockhandTool, isGated, parseRules, READ_TOOLS } from "../rules.ts";
 
 const rules = parseRules(`
 # a comment
@@ -29,53 +29,83 @@ describe("parsing", () => {
 		);
 	});
 
+	it("names a second `otherwise` line as a problem, keeping the first", () => {
+		const parsed = parseRules("otherwise allow\notherwise deny\n");
+		assert.equal(parsed.otherwise, "allow");
+		assert.deepEqual(
+			parsed.problems.map(({ line }) => line),
+			[2],
+		);
+	});
+
 	it("asks for an unmatched gated tool without an `otherwise` line", () => {
 		assert.equal(parseRules("allow pull_image").otherwise, "ask");
 	});
 
-	it("reads the default rules without a problem, asking about every built-in write tool", () => {
+	it("reads the default rules without a problem, asking about every gated tool", () => {
 		const parsed = parseRules(DEFAULT_RULES);
 		assert.deepEqual(parsed.problems, []);
-		for (const tool of WRITE_TOOLS) assert.equal(decide([parsed], tool).verdict, "ask", tool);
-		assert.deepEqual([...WRITE_TOOLS].sort(), [
-			"create_stack",
-			"pull_image",
-			"restart_container",
-			"restart_stack",
-			"scan_image",
+		assert.equal(parsed.otherwise, "ask");
+		for (const tool of [
 			"start_container",
-			"start_stack",
 			"stop_container",
-			"stop_stack",
-			"update_container",
+			"restart_container",
+			"create_stack",
 			"update_stack_compose",
-		]);
+			"exec_container",
+			"run_container_exec",
+			"delete_container",
+			"deploy_stack",
+			"deploy_git_stack",
+		])
+			assert.equal(decide([parsed], tool).verdict, "ask", tool);
+		assert.equal(isGated([parsed], "list_containers"), false, "a known read under the default rules");
+	});
+
+	it("matches a many-star pattern against a long name without hanging", () => {
+		const parsed = parseRules(`ask ${"a*".repeat(50)}b\n`);
+		assert.equal(parsed.rules[0]!.matches("a".repeat(500)), false);
+		assert.equal(parsed.rules[0]!.matches(`${"a".repeat(500)}b`), true);
 	});
 });
 
 describe("the gate's scope", () => {
-	it("is on the built-in write tools and on tools a rule names, and nothing else", () => {
-		assert.equal(isGated([rules], "restart_stack"), true, "built-in write tool, no rule of its own");
-		assert.equal(isGated([rules], "create_stack"), true, "built-in write tool, no rule of its own");
-		assert.equal(isGated([rules], "update_stack_compose"), true, "built-in write tool, no rule of its own");
-		assert.equal(isGated([rules], "deploy_git_stack"), false, "a write tool nobody gated yet");
-		assert.equal(isGated([rules], "list_containers"), false, "a read tool");
+	it("is on every tool that isn't a known read, and on a read a rule names — nothing else", () => {
+		assert.equal(isGated([rules], "restart_stack"), true, "a write tool, no rule of its own");
+		assert.equal(isGated([rules], "create_stack"), true, "a write tool, no rule of its own");
+		assert.equal(isGated([rules], "exec_container"), true, "exec is gated by default now");
+		assert.equal(isGated([rules], "delete_container"), true, "a destructive write nobody listed");
+		assert.equal(isGated([rules], "some_future_write_tool"), true, "unclassified counts as write");
+		assert.equal(isGated([rules], "list_containers"), false, "a known read, unnamed by any rule");
 		assert.equal(
-			isGated([parseRules("ask deploy_git_stack\n")], "deploy_git_stack"),
+			isGated([parseRules("ask list_containers\n")], "list_containers"),
 			true,
-			"a rule gates a new tool, no code change",
+			"a rule naming a read gates it",
 		);
-		assert.equal(isGated([parseRules("ask *_container\n")], "stop_container"), true);
+		assert.equal(isGated([parseRules("ask deploy_git_stack\n")], "deploy_git_stack"), true);
 		assert.equal(
-			isGated([parseRules("ask *_container\n")], "list_containers"),
-			false,
-			"the pattern doesn't match reads here",
+			isGated([parseRules("ask *_container\n")], "get_container"),
+			true,
+			"a pattern naming a read gates it",
 		);
+		assert.equal(isGated([parseRules("ask *\n")], "list_containers"), true, "ask * gates reads too, as written");
 	});
 
-	it("does not gate exec_container until a rule does", () => {
-		assert.equal(isGated([parseRules(DEFAULT_RULES)], "exec_container"), false);
-		assert.equal(isGated([parseRules("ask exec_container\n")], "exec_container"), true);
+	it("classifies the tools anyone would ask about the way upstream does", () => {
+		for (const read of ["list_containers", "get_server_info", "get_stack_env_raw", "list_stacks"]) {
+			assert.ok(READ_TOOLS.includes(read), `${read} is a known read`);
+			assert.equal(isGated([parseRules(DEFAULT_RULES)], read), false, read);
+		}
+		for (const write of [
+			"exec_container",
+			"run_container_exec",
+			"delete_stack",
+			"create_stack",
+			"trigger_git_webhook",
+		]) {
+			assert.equal(READ_TOOLS.includes(write), false, `${write} is not a known read`);
+			assert.equal(isGated([parseRules(DEFAULT_RULES)], write), true, write);
+		}
 	});
 });
 
@@ -84,7 +114,11 @@ describe("Dockhand tool names", () => {
 		assert.equal(dockhandTool("mcp__Dockhand__restart_container"), "restart_container");
 		assert.equal(dockhandTool("mcp__dockhand__list_containers"), "list_containers");
 		assert.equal(dockhandTool("mcp__Dockhand_3fa9c1__restart_container"), "restart_container");
+		assert.equal(dockhandTool("mcp__Dockhand2__restart_container"), "restart_container", "a numbered sibling server");
+		assert.equal(dockhandTool("mcp__Dockhand-2__restart_container"), "restart_container");
+		assert.equal(dockhandTool("mcp__Dockhand__create-stack"), "create_stack", "a hyphen reads as an underscore");
 		assert.equal(dockhandTool("mcp__searxng__web_url_read"), undefined);
+		assert.equal(dockhandTool("mcp__notdockhandstuff__x"), undefined);
 		assert.equal(dockhandTool("bash"), undefined);
 		assert.equal(dockhandTool("pi__mcp__server__make"), undefined);
 		assert.equal(dockhandTool("mcp__Dockhand"), undefined);
@@ -99,18 +133,27 @@ describe("the verdict", () => {
 		assert.equal(verdict("update_container"), "ask", "no rule: otherwise");
 	});
 
-	it("a broad allow cannot soften a specific ask or deny", () => {
+	it("a broad allow cannot soften a specific ask or deny in the same tier", () => {
 		const texts = [parseRules("allow *_stack\nask restart_stack\ndeny stop_stack\notherwise ask\n")];
 		assert.equal(verdict("restart_stack", texts), "ask");
 		assert.equal(verdict("stop_stack", texts), "deny");
 		assert.equal(verdict("start_stack", texts), "allow");
 	});
 
-	it("narrows by environment only when the call carries one", () => {
-		const texts = [parseRules("allow restart_container environment=3\nask restart_container\notherwise ask\n")];
-		assert.equal(verdict("restart_container", texts, "3"), "allow");
-		assert.equal(verdict("restart_container", texts, "1"), "ask");
-		assert.equal(verdict("restart_container", texts), "ask", "no environment carried: the narrowed rule can't match");
+	it("a narrowed rule is an environment-scoped exception to an unnarrowed one", () => {
+		const softensAsk = [parseRules("allow restart_container environment=3\nask restart_container\notherwise ask\n")];
+		assert.equal(verdict("restart_container", softensAsk, "3"), "allow");
+		assert.equal(verdict("restart_container", softensAsk, "1"), "ask");
+		assert.equal(
+			verdict("restart_container", softensAsk),
+			"ask",
+			"no environment carried: the narrowed rule can't match",
+		);
+		const softensDeny = [
+			parseRules("deny restart_container\nallow restart_container environment=3\notherwise ask\n"),
+		];
+		assert.equal(verdict("restart_container", softensDeny, "3"), "allow", "the narrowed exception, as written");
+		assert.equal(verdict("restart_container", softensDeny, "1"), "deny");
 	});
 
 	it("matches environment patterns with `*`", () => {

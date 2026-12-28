@@ -50,6 +50,25 @@ it("starts a made rules thing from the text it was made with", async () => {
 	});
 });
 
+it("refuses a rules text with lines that aren't rules, at making and at setRules", async () => {
+	await assert.rejects(k.thingIn(k.pi, "Dockhand rules", { rules: "allow pull_image\nnonsense here\n" }));
+	const made = await k.thingIn(k.pi, "Dockhand rules", {});
+	const owner = await k.person("Owner");
+	await k.role(k.pi, made, { kind: "person", person: owner.person }, "admin");
+	await k.holding(owner, k.pi, made, async (ref, ctx) => {
+		const edit = withTicks(ref, "edit")!;
+		await assert.rejects(edit.setRules({ rules: "deny stop_container\nallow\n" }, ctx));
+		await assert.rejects(edit.setRules({ rules: "otherwise allow\notherwise deny\n" }, ctx), "a second otherwise");
+		const read = withTicks(ref, "read")!;
+		const text = await until(
+			read.rules,
+			(now) => typeof now === "string" && now !== "",
+			within("the untouched rules text", ctx),
+		);
+		assert.equal(text, DEFAULT_RULES, "a refused save changed nothing");
+	});
+});
+
 it("lets an Admin replace the rules, and no Editor", async () => {
 	const ann = await k.person("Ann");
 	const made = await k.thingIn(k.pi, "Dockhand rules", {});

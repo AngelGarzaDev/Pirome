@@ -9,7 +9,7 @@ export const messages = dockhandApprovalsPlugin.messages({
 		tickEdit: "Edit",
 		rules: "Rules",
 		rulesHelp:
-			"One rule per line: allow, ask or deny a Dockhand tool, optionally narrowed with environment=<id or name>, and otherwise allow, ask or deny for a gated tool no rule matches. The strictest rule that matches wins. Read-only tools are never gated.",
+			"One rule per line: allow, ask or deny a Dockhand tool, optionally narrowed with environment=<environmentId>, and otherwise allow, ask or deny for a gated tool no rule matches. Every Dockhand tool is gated except the known read-only ones, unless a rule names a read tool too. Within one text an environment-narrowed rule beats an unnarrowed one for its environment; across rules things the strictest verdict wins.",
 		problems: (lines: string) => `Not a rule, skipped: line ${lines}`,
 		save: "Save",
 		requestTitle: "Approve a Dockhand action",
