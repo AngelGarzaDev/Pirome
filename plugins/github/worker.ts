@@ -270,7 +270,11 @@ const ASKED = githubPlugin.id("push-asked");
 function summaryText(summary: Static<typeof PushProposal>): string {
 	const lines = [
 		`Push ${summary.branch} to ${summary.repo}`,
-		`tip ${summary.tip.slice(0, 12)}${summary.remoteTip === undefined ? " (first push)" : `, fast-forwarding ${summary.remoteTip.slice(0, 12)}`}`,
+		`tip ${summary.tip.slice(0, 12)}${
+			summary.remoteTip === undefined
+				? ` (first push${summary.base === undefined ? "" : `; changes since ${summary.base.slice(0, 12)}`})`
+				: `, fast-forwarding ${summary.remoteTip.slice(0, 12)}`
+		}`,
 		"",
 		...summary.commits.map((c) => `  ${c.sha.slice(0, 12)} ${c.message}`),
 		"",
