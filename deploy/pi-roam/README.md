@@ -333,6 +333,7 @@ there is safe and complete.)*
 | Restart | `docker compose restart` — in the Caddy variant **always all containers together, never pi-roam alone** (see warning below); in the NPM variant the single `pi-roam` container is the whole stack, so restarting it alone is safe |
 | Stop | `docker compose down` (your files stay in `PI_ROAM_HOST_DIR`) |
 | Update | Set `PI_ROAM_VERSION=` in `.env` to the new exact release, back up first (below), then `docker compose up -d --build` |
+| Plugin sources | At every start, `plugin-autosync.sh` fast-forwards each clean git checkout registered in `pi/plugin-sources/` to `origin/main` before the server loads it — merging to GitHub alone never updates the loaded copy, so this is what keeps reboots from resurrecting stale plugins. A dirty, diverged, or unreachable source is skipped with a loud log warning and loads as it stands (local edits are never stashed or reset). Set `PIROME_PLUGIN_AUTOSYNC=0` to opt out; `PIROME_PLUGIN_SYNC_BRANCH` overrides the branch |
 | Roll back | Set `PI_ROAM_VERSION=` back to the previous release and rebuild. Check the release notes first: a newer Pi may have written data an older one cannot read — restore from backup if so. |
 
 > ⚠️ **Caddy variant only: never restart (or let crash-restart) `pi-roam` on its own.** There, Caddy
@@ -650,6 +651,7 @@ before the old copy is removed.
 | `compose.prod-npm.yaml` | Nginx Proxy Manager variant: single Pi Roam container with embedded TCP forwarder (NPM door) + LAN proxy (LAN door) on the dedicated `pi-roam` network — no Caddy front door, no 80/443, files in bind mount under `PI_ROAM_HOST_DIR` |
 | `Dockerfile` | Pi Roam image (pinned Node + pinned Pi Roam + runtime tools; in the NPM variant also the embedded socat forwarder and copied Caddy binary) |
 | `entrypoint.sh` | First-start folder/seed creation; starts `pi-roam server` in the foreground on loopback (and, with `PI_ROAM_SIDECARS=1` in the NPM variant, supervises the embedded forwarder + LAN proxy alongside it) |
+| `plugin-autosync.sh` | Runs at `server` start (from the entrypoint): fast-forwards clean plugin-source checkouts to `origin/main`; warns loudly and skips anything dirty, diverged, or unreachable. Never pushes, stashes, resets, or blocks the boot |
 | `Caddyfile` | Your domain → HTTPS → Pi Roam, plus the localhost ladder |
 | `Caddyfile.lan` | NPM variant only: LAN address → Pi Roam as a local request (Host/Origin rewritten, forwarded headers stripped) |
 | `.env.example` | Template: copy to `.env`; both variants need `PI_ROAM_HOST_DIR`, Caddy variant also needs your domain, NPM variant: `NPM_NETWORK` only to override the network name, plus optional version/port/time-zone |
