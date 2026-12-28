@@ -16,7 +16,7 @@ The gate can only gate tools that exist. The upstream `mcp-dockhand` server runs
 the mcp-dockhand stack's environment:
 
 ```text
-MCP_TOOLS_ALLOW=start_container,stop_container,restart_container,start_stack,stop_stack,restart_stack,pull_image,update_container,scan_image
+MCP_TOOLS_ALLOW=start_container,stop_container,restart_container,start_stack,stop_stack,restart_stack,create_stack,update_stack_compose,pull_image,update_container,scan_image
 ```
 
 That change is Angel's, made in the Dockhand stack — this plugin never widens MCP registration itself. Until it
@@ -36,8 +36,9 @@ edit it; people and agents can read it (holding it is what installs the gate, so
 
 A call is gated when it is:
 
-- a built-in Tier-1 write tool (`start_container`, `stop_container`, `restart_container`, `start_stack`,
-  `stop_stack`, `restart_stack`, `pull_image`, `update_container`, `scan_image`), or
+- a built-in write tool (`start_container`, `stop_container`, `restart_container`, `start_stack`,
+  `stop_stack`, `restart_stack`, `create_stack`, `update_stack_compose`, `pull_image`, `update_container`,
+  `scan_image`), or
 - any Dockhand tool a rule names (a pattern that matches it).
 
 Everything else — `list_containers` and every other read — returns immediately. The installed name is matched as
@@ -63,10 +64,12 @@ otherwise allow|ask|deny
 - `otherwise` decides a gated tool no rule matches. It never gates anything by itself: read tools pass whatever
   it says.
 
-The seeded default asks about every Tier-1 tool and auto-approves nothing. **Adding a tool to the gate is a
-rules edit, not a code change:** one `ask <tool>` line gates it (its verdict may be allow or deny). That is how
-a second wave (`create_stack`, `deploy_git_stack`, `update_stack_compose`, even `exec_container`) joins later —
-`exec_container` is deliberately not gated in v1; add `ask exec_container` when its turn comes. Rules are a
+The seeded default asks about every built-in write tool and auto-approves nothing. **Adding a tool to the gate
+is a rules edit, not a code change:** one `ask <tool>` line gates it (its verdict may be allow or deny). That is
+how a later wave (`deploy_git_stack`, even `exec_container`) joins — `exec_container` is deliberately not
+gated by default; add `ask exec_container` when its turn comes. An already-created rules thing keeps its text:
+add `ask create_stack` and `ask update_stack_compose` lines to it (with the seeded `otherwise ask` they are
+gated and asked about either way, but explicit lines survive a later `otherwise` change). Rules are a
 convenience, not a sandbox: an `allow` is a standing yes for every matching call in every session below the
 rules thing, so allow narrowly (prefer the `environment=` narrowing to a broad allow).
 
@@ -77,7 +80,8 @@ may answer (the recipe's default), on the card under the call or in the Inbox. T
 environment when the call carries one, and a summary of the arguments — capped at 2,000 characters, secret-named
 values (password, token, credential, …) redacted before rendering. A call whose summary exceeds the cap is
 refused outright rather than asked about in truncated form: nobody should approve what they cannot read whole.
-Tier-1 arguments are ids and names; keep it that way.
+Most built-in arguments are ids and names; `create_stack` and `update_stack_compose` can carry larger payloads,
+which is what the cap is for.
 
 Parked-call care, carried over from the recipe:
 

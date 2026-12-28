@@ -14,7 +14,7 @@
 // for a gated tool no pattern matches (`ask` without the line).
 //
 // Which calls the gate is on at all is separate from the verdict: a tool is gated when it is one of the built-in
-// write tools (`WRITE_TOOLS`, the Tier-1 set Angel re-admits server-side) or when a rule names it (a pattern that
+// write tools (`WRITE_TOOLS`, the set Angel re-admits server-side) or when a rule names it (a pattern that
 // matches it). Every other Dockhand call — the read-only tools under `MCP_READ_ONLY` above all — passes untouched,
 // whatever `otherwise` says. Adding a tool to the gate is therefore a rules edit, not a code change: one
 // `ask <tool>` line gates it (its verdict may be allow or deny). The strictest verdict wins across rules texts
@@ -48,7 +48,7 @@ export type Rules = {
 /** What `decide` answers: the verdict, and the rule that gave it (none: `otherwise`). */
 export type Decision = { readonly verdict: Verdict; readonly because: string };
 
-/** The Tier-1 Dockhand write tools this gate is on by default: the set Angel re-admits under read-only mode with
+/** The Dockhand write tools this gate is on by default: the set Angel re-admits under read-only mode with
  * exact names in the mcp-dockhand stack's `MCP_TOOLS_ALLOW`. Until a tool is registered server-side the gate has
  * nothing to gate, which is expected: the plugin never widens MCP registration itself. */
 export const WRITE_TOOLS: readonly string[] = [
@@ -58,12 +58,14 @@ export const WRITE_TOOLS: readonly string[] = [
 	"start_stack",
 	"stop_stack",
 	"restart_stack",
+	"create_stack",
+	"update_stack_compose",
 	"pull_image",
 	"update_container",
 	"scan_image",
 ];
 
-/** The rules a new rules thing starts with: every Tier-1 write tool asked about, nothing auto-approved. */
+/** The rules a new rules thing starts with: every built-in write tool asked about, nothing auto-approved. */
 export const DEFAULT_RULES = `# One rule per line: allow, ask or deny a Dockhand tool, optionally
 # narrowed with environment=<id or name> (for example environment=3).
 # The strictest rule that matches wins: deny, then ask, then allow.
@@ -74,6 +76,8 @@ ask restart_container
 ask start_stack
 ask stop_stack
 ask restart_stack
+ask create_stack
+ask update_stack_compose
 ask pull_image
 ask update_container
 ask scan_image

@@ -1,7 +1,7 @@
 // The Dockhand approvals plugin on a session's worker: the gate on the agent's Dockhand MCP calls, installed
 // while the agents hold a rules thing (from the session or any place above it — the Homelab workspace).
 //
-// The gate is on a call only when it is a Dockhand write call the rules gate (`rules.ts`: a built-in Tier-1 write
+// The gate is on a call only when it is a Dockhand write call the rules gate (`rules.ts`: a built-in write
 // tool, or a tool a rule names): every other call, read-only Dockhand tools above all, returns at once. A gated
 // call decides by the rules held: allow passes it, deny blocks it with the rule, ask parks it until a person
 // answers. It asks by raising `DockhandApproval` from the call (its card shows under the call), and keeps the

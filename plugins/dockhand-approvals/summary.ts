@@ -3,13 +3,14 @@
 //
 // Safety: the summary is the input of the approval request, so it must never carry a secret. Values under a key
 // that names one (password, secret, token, credential, api key, authorization, cookie) are replaced before
-// rendering, whatever the tool. Tier-1 tools take ids and names only; this is belt and braces for the day a rule
-// gates a tool that takes more. Raw arguments are never logged or stored beyond this summary (and the call's own
+// rendering, whatever the tool. Most built-in tools take ids and names only; stack creation and compose updates
+// can carry larger payloads, which makes the cap and redaction load-bearing. Raw arguments are never logged or
+// stored beyond this summary (and the call's own
 // tool card, which the platform already shows).
 
 /** The longest summary a person is asked about: a longer one can't be shown whole, so the gate refuses the call
  * instead of asking about a rendering it truncated. Well under the approvals recipe's 20,000-character command
- * limit: Dockhand Tier-1 arguments are ids and names, a few hundred characters at most. */
+ * limit: most Dockhand arguments here are ids and names, a few hundred characters at most. */
 export const SUMMARY_MAX = 2_000;
 
 /** Keys whose values never reach a person: replaced in every summary. */

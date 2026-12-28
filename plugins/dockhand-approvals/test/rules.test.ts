@@ -33,11 +33,12 @@ describe("parsing", () => {
 		assert.equal(parseRules("allow pull_image").otherwise, "ask");
 	});
 
-	it("reads the default rules without a problem, asking about every Tier-1 tool", () => {
+	it("reads the default rules without a problem, asking about every built-in write tool", () => {
 		const parsed = parseRules(DEFAULT_RULES);
 		assert.deepEqual(parsed.problems, []);
 		for (const tool of WRITE_TOOLS) assert.equal(decide([parsed], tool).verdict, "ask", tool);
 		assert.deepEqual([...WRITE_TOOLS].sort(), [
+			"create_stack",
 			"pull_image",
 			"restart_container",
 			"restart_stack",
@@ -47,6 +48,7 @@ describe("parsing", () => {
 			"stop_container",
 			"stop_stack",
 			"update_container",
+			"update_stack_compose",
 		]);
 	});
 });
@@ -54,10 +56,12 @@ describe("parsing", () => {
 describe("the gate's scope", () => {
 	it("is on the built-in write tools and on tools a rule names, and nothing else", () => {
 		assert.equal(isGated([rules], "restart_stack"), true, "built-in write tool, no rule of its own");
-		assert.equal(isGated([rules], "create_stack"), false, "a write tool nobody gated yet");
+		assert.equal(isGated([rules], "create_stack"), true, "built-in write tool, no rule of its own");
+		assert.equal(isGated([rules], "update_stack_compose"), true, "built-in write tool, no rule of its own");
+		assert.equal(isGated([rules], "deploy_git_stack"), false, "a write tool nobody gated yet");
 		assert.equal(isGated([rules], "list_containers"), false, "a read tool");
 		assert.equal(
-			isGated([parseRules("ask create_stack\n")], "create_stack"),
+			isGated([parseRules("ask deploy_git_stack\n")], "deploy_git_stack"),
 			true,
 			"a rule gates a new tool, no code change",
 		);
