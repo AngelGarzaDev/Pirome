@@ -76,7 +76,7 @@ async function closedUrl(): Promise<string> {
 	return url;
 }
 
-async function setSpeech(sttUrl: string, ttsUrl: string): Promise<void> {
+async function setSpeech(sttUrl: string, ttsUrl: string, apiKeyRef = ""): Promise<void> {
 	const who = await owner(t, context);
 	const client = await t.client(who, context);
 	await client.root(async (ctx) => {
@@ -90,7 +90,7 @@ async function setSpeech(sttUrl: string, ttsUrl: string): Promise<void> {
 				ttsUrl,
 				ttsModel: "chatterbox-turbo",
 				ttsVoice: "alloy",
-				apiKeyRef: "",
+				apiKeyRef,
 			},
 			ctx,
 		);
@@ -216,4 +216,26 @@ it("speaks through the configured service, and names its error when refused", as
 	const body = await refused.text();
 	assert.match(body, /answered 503/);
 	assert.match(body, /model busy/);
+});
+
+it("answers that speech services are not set up yet when no URL is configured", async () => {
+	await setSpeech("", fakeUrl);
+	const res = await postTranscribe();
+	assert.equal(res.status, 409);
+	assert.match(await res.text(), /Set up speech services first/);
+});
+
+it("answers that the key is not set on the machine when its reference is unset", async () => {
+	await setSpeech(fakeUrl, fakeUrl, "$PIROME_TEST_UNSET_KEY");
+	const res = await postTranscribe();
+	assert.equal(res.status, 500);
+	assert.match(await res.text(), /not set on the machine/);
+});
+
+it("refuses dictation without a sign-in at admission", async () => {
+	const res = await fetch(`http://127.0.0.1:${t.port}/x/pirome.hands-free/transcribe`, {
+		method: "POST",
+		body: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm" }),
+	});
+	assert.equal(res.status, 401);
 });

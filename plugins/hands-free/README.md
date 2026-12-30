@@ -16,7 +16,9 @@ per-answer Listen buttons — is gone.
     the answers); thinking, tool work, and markers disappear until you tap
     it off — except the live working line at the bottom ("Working…" with its
     comet, and the going run's current step), which stays while the run goes
-    on so a glance shows the agent is working, and hides again once it settles;
+    on so a glance shows the agent is working, and hides again once it settles,
+    and except a card asking for your answer (a question, an approval): the
+    run is parked on your tap, so hiding it would hide the point of being away;
   - each finished answer is read aloud automatically, once.
   Speak, and when you stop (a pause of about a second), your words are
   transcribed and sent as your turn automatically — no need to tap Stop.
@@ -25,16 +27,18 @@ per-answer Listen buttons — is gone.
   automatic read-aloud while hands-free is on is the only way replies are
   spoken. Tap hands-free off and the full transcript comes back, listening
   stops, and any reply being read aloud stops. The choice is remembered in
-  this browser for this session only: navigating to another session turns
-  hands-free off and forgets it, so coming back starts off. Reloading the
-  tab in the same session resumes it; a fresh tab waits for a tap on Dictate.
+  this browser, tagged with the session it was turned on in: mounting another
+  session — clicking to it, or a fresh page load straight into it — turns it
+  off and forgets it, so coming back starts off. Reloading the tab in the
+  same session resumes it; a fresh tab waits for a tap on Dictate.
 - **Dictate** — while hands-free is on, a Dictate button sits beside the
   toggle: it reads **Stop** while listening. Listening starts on the
   hands-free tap itself. A detector in the page watches the loudness: when
   you finish speaking and pause, that stretch is transcribed and sent as
   your turn, and listening continues for
-  the next stretch. Tap Stop only to end listening manually (it transcribes
-  the current stretch first). While a reply is being read aloud, captured
+  the next stretch. Tap Stop only to end listening manually: it transcribes
+  the current stretch and inserts it at the cursor — a manually stopped
+  stretch is never sent as a turn on its own. While a reply is being read aloud, captured
   audio is dropped — the turns take turns — and listening resumes when the
   reply ends. Each dictated turn that is sent also tells the agent hands-free
   is on: the turn goes to the agent with a short note appended to its text
@@ -50,10 +54,10 @@ per-answer Listen buttons — is gone.
   the mic with less; a stretch is sent only when you stop speaking. While hands-free is off there is no Dictate
   button at all — typing is manual, by design: no in-between.
 - **Big approve/deny buttons** — actions that require a person's consent
-  (the GitHub plugin's push approval) keep requiring a **physical tap**,
-  never a voice command, but the buttons are large enough to hit without
-  looking closely: min-height touch targets, one tap to approve the exact
-  commits shown, one to deny.
+  keep requiring a **physical tap**, never a voice command. While hands-free
+  is on, the GitHub plugin's push-approval form (drawn by that plugin, which
+  reads this plugin's mode) grows large buttons: min-height touch targets,
+  one tap to approve the exact commits shown, one to deny.
 
 ## Set it up
 
@@ -73,8 +77,9 @@ for speech. OpenAI works, and so do compatible local services.
   http:// service URL travels in plain text on your network — use https://
   service URLs.
 
-If a field is left empty, that half stays off and the button tells you to
-set up speech services first.
+If a field is left empty, that half stays off; trying to dictate (or to hear
+a reply) then surfaces a "set up speech services first" message after the
+attempt.
 
 ## Good to know
 
@@ -90,6 +95,9 @@ set up speech services first.
 - Hands-free belongs to the session it was turned on in: navigating to
   another session turns it off and forgets it (coming back starts off), and
   flipping it is a tap on the toggle beside Send.
+- One mic per page: a second pane on the same session shares hands-free; if
+  one pane is already listening, the other says so instead of opening a
+  second microphone.
 - Approvals are never voice-granted. A noisy street cannot approve a push;
   only a person's tap on the large Approve/Deny buttons can.
 - Only signed-in people can dictate or hear replies read aloud. Turning this

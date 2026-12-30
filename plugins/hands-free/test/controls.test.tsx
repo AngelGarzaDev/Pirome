@@ -83,6 +83,15 @@ afterEach(async () => {
 	page = null;
 });
 
+/** Hands-free controls inside a composer, as production mounts them (DictateButton sends through the Root). */
+function Shelled(props: ComposerButtonProps) {
+	return (
+		<Composer.Root onSubmit={() => {}} toText={() => ""}>
+			<HandsFreeControls {...props} />
+		</Composer.Root>
+	);
+}
+
 function controls(
 	inserted: string[],
 	conversation: string | undefined = "1",
@@ -121,7 +130,7 @@ function footProps(): AnswerFootProps {
 it("one tap on Hands-free begins listening, with no second tap on Dictate", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls {...controls(inserted)} />);
+	p.render(<Shelled {...controls(inserted)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	assert.equal(micCalls, 0);
@@ -137,7 +146,7 @@ it("one tap on Hands-free begins listening, with no second tap on Dictate", asyn
 it("opens the mic with the browser's echo cancellation, noise suppression and gain control on", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls {...controls(inserted)} />);
+	p.render(<Shelled {...controls(inserted)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
@@ -182,7 +191,7 @@ function installOverconstrainedMic(): void {
 it("steps down to plain audio when the browser rejects the DSP constraints", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls {...controls(inserted)} />);
+	p.render(<Shelled {...controls(inserted)} />);
 	installOverconstrainedMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
@@ -196,7 +205,7 @@ it("steps down to plain audio when the browser rejects the DSP constraints", asy
 it("resumes listening when the same session remounts the composer", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls key="a" {...controls(inserted)} />);
+	p.render(<Shelled key="a" {...controls(inserted)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
@@ -204,7 +213,7 @@ it("resumes listening when the same session remounts the composer", async () => 
 	const calls = micCalls;
 	// A remount inside the same session (a tab reload, a replayed mount) with the mode remembered on:
 	// listening resumes there instead of sitting idle under an "on" button.
-	p.render(<HandsFreeControls key="b" {...controls(inserted)} />);
+	p.render(<Shelled key="b" {...controls(inserted)} />);
 	// The old tree's Stop is still on screen until the remount commits: its idle Dictate is the sign.
 	await p.screen.findByRole("button", { name: "Dictate" });
 	await p.screen.findByRole("button", { name: "Stop" });
@@ -217,13 +226,13 @@ it("keeps hands-free when the first message creates the conversation", async () 
 	const p = await startPage(false);
 	// The composer before a session exists has no session (or conversation): turning hands-free on
 	// there, then the first message creating the session and mounting its composer, is not a navigation.
-	p.render(<HandsFreeControls key="new" {...controls(inserted, undefined, undefined)} />);
+	p.render(<Shelled key="new" {...controls(inserted, undefined, undefined)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
 	await p.screen.findByRole("button", { name: "Stop" });
 	const calls = micCalls;
-	p.render(<HandsFreeControls key="created" {...controls(inserted)} />);
+	p.render(<Shelled key="created" {...controls(inserted)} />);
 	await p.screen.findByRole("button", { name: "Hands-free on" });
 	const deadline = Date.now() + 5000;
 	while (micCalls <= calls && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
@@ -235,7 +244,7 @@ it("keeps hands-free when the first message creates the conversation", async () 
 it("turns hands-free off when navigating to another session, and forgets it", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls key="a" {...controls(inserted)} />);
+	p.render(<Shelled key="a" {...controls(inserted)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
@@ -243,12 +252,12 @@ it("turns hands-free off when navigating to another session, and forgets it", as
 	// A switch remounts the composer for the other session. Its main conversation carries the SAME key
 	// as this session's ("1" — keys are per-session), so only the session id can tell the switch:
 	// hands-free turns off there, Dictate gone.
-	p.render(<HandsFreeControls key="b" {...controls(inserted, "1", "s2")} />);
+	p.render(<Shelled key="b" {...controls(inserted, "1", "s2")} />);
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
 	assert.equal(p.screen.queryByRole("button", { name: "Stop" }), null);
 	// Coming back to the first session finds it still off: the setting was forgotten, not remembered.
-	p.render(<HandsFreeControls key="c" {...controls(inserted)} />);
+	p.render(<Shelled key="c" {...controls(inserted)} />);
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
 	assert.deepEqual(p.errors, []);
@@ -260,8 +269,8 @@ it("does not open a second mic when another pane remounts while one listens", as
 	const p = await startPage(false);
 	p.render(
 		<>
-			<HandsFreeControls key="a" {...controls(a)} />
-			<HandsFreeControls key="b" {...controls(b)} />
+			<Shelled key="a" {...controls(a)} />
+			<Shelled key="b" {...controls(b)} />
 		</>,
 	);
 	installFakeMic();
@@ -273,8 +282,8 @@ it("does not open a second mic when another pane remounts while one listens", as
 	// The second pane remounts with resume on while the first holds the mic: it says so, opens nothing.
 	p.render(
 		<>
-			<HandsFreeControls key="a" {...controls(a)} />
-			<HandsFreeControls key="b2" {...controls(b)} />
+			<Shelled key="a" {...controls(a)} />
+			<Shelled key="b2" {...controls(b)} />
 		</>,
 	);
 	const alert = await p.screen.findByRole("alert");
@@ -289,7 +298,7 @@ it("loading into a different session than the owner starts with hands-free off",
 	// Hands-free was turned on in another session (its tag survived in this browser) and this page
 	// loads straight into this session: off from the first render's settling, Dictate never appears.
 	const p = await startPage(true, { "pirome.hands-free:session": "other-session" });
-	p.render(<HandsFreeControls {...controls(inserted)} />);
+	p.render(<Shelled {...controls(inserted)} />);
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
 	assert.equal(micCalls, 0);
@@ -299,7 +308,7 @@ it("loading into a different session than the owner starts with hands-free off",
 it("loading with Hands-free remembered on does not start listening by itself", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(true);
-	p.render(<HandsFreeControls {...controls(inserted)} />);
+	p.render(<Shelled {...controls(inserted)} />);
 	await p.screen.findByRole("button", { name: "Hands-free on" });
 	await p.screen.findByRole("button", { name: "Dictate" });
 	assert.equal(micCalls, 0);
@@ -312,7 +321,7 @@ it("sends the page's sign-in token on the transcription fetch, and inserts the t
 	const p = page;
 	installFakeMic();
 	Object.assign(globalThis, { MediaRecorder: EmittingRecorder });
-	p.render(<HandsFreeControls {...controls(inserted)} />);
+	p.render(<Shelled {...controls(inserted)} />);
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
 	await p.screen.findByRole("button", { name: "Stop" });
@@ -704,4 +713,207 @@ it("draws no Listen button on an answer foot while hands-free is on", async () =
 	await p.screen.findByText("built-in foot");
 	assert.equal(p.screen.queryByRole("button", { name: /listen|stop|retry/i }), null);
 	assert.deepEqual(p.errors, []);
+});
+
+it("aborts a hung transcription fetch when dictation unmounts", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	installFakeMic();
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	const realFetch = globalThis.fetch;
+	const signals: AbortSignal[] = [];
+	Object.assign(globalThis, {
+		fetch: async (_url: unknown, init?: { signal?: AbortSignal }) => {
+			if (init?.signal) signals.push(init.signal);
+			return new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+			});
+		},
+	});
+	try {
+		p.render(
+			<Composer.Root onSubmit={() => {}} toText={() => ""}>
+				<HandsFreeControls {...controls(inserted)} />
+			</Composer.Root>,
+		);
+		installFakeMic();
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Hands-free" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		FakeAnalyser.level = 0;
+		const deadline = Date.now() + 10000;
+		while (signals.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+		assert.ok(signals.length > 0, "the transcription fetch began");
+		const live = signals.at(-1)!;
+		assert.equal(live.aborted, false);
+		// Toggling hands-free off unmounts Dictate: its hung fetch is aborted, not left running.
+		await p.user.click(await p.screen.findByRole("button", { name: "Hands-free on" }));
+		while (!live.aborted && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+		assert.equal(live.aborted, true, "unmount aborted the hung fetch");
+	} finally {
+		FakeAnalyser.level = 0;
+		Object.assign(globalThis, { fetch: realFetch });
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	}
+});
+
+it("keeps the filter while another pane on the same conversation stays, and restores rows when the last leaves", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(true);
+	const transcript = (
+		<section data-transcript="1">
+			<div data-row-key="work">
+				<span>Working…</span>
+			</div>
+			<div data-row-key="user">
+				<span data-transcript-user="">Hello</span>
+			</div>
+		</section>
+	);
+	const workRow = () => document.querySelector('[data-row-key="work"]') as HTMLElement | null;
+	const untilDisplay = async (expected: string) => {
+		const deadline = Date.now() + 5000;
+		while (workRow()?.style.display !== expected && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.equal(workRow()?.style.display, expected);
+	};
+	p.render(
+		<>
+			{transcript}
+			<Shelled key="a" {...controls(inserted)} />
+			<Shelled key="b" {...controls(inserted)} />
+		</>,
+	);
+	await p.screen.findAllByRole("button", { name: "Hands-free on" });
+	await untilDisplay("none");
+	// One pane leaves: the other still filters this conversation, so rows stay hidden.
+	p.render(
+		<>
+			{transcript}
+			<Shelled key="a" {...controls(inserted)} />
+		</>,
+	);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.equal(workRow()?.style.display, "none");
+	// The last pane leaves: every row comes back.
+	p.render(transcript);
+	await untilDisplay("");
+	assert.deepEqual(p.errors, []);
+});
+
+it("stops watching the transcript when the last pane unmounts", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(true);
+	const transcript = (
+		<section data-transcript="1">
+			<div data-row-key="work">
+				<span>Working…</span>
+			</div>
+		</section>
+	);
+	const workRow = () => document.querySelector('[data-row-key="work"]') as HTMLElement | null;
+	p.render(
+		<>
+			{transcript}
+			<Shelled {...controls(inserted)} />
+		</>,
+	);
+	await p.screen.findByRole("button", { name: "Hands-free on" });
+	{
+		const deadline = Date.now() + 5000;
+		while (workRow()?.style.display !== "none" && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+	}
+	assert.equal(workRow()?.style.display, "none");
+	// Last pane leaves (the transcript stays): rows restore, and later mutations — a new row arriving, a
+	// status flip — no longer re-hide them: the observer is gone with the pane.
+	p.render(transcript);
+	await new Promise((r) => setTimeout(r, 100));
+	assert.equal(workRow()?.style.display, "");
+	const section = document.querySelector("section[data-transcript]")!;
+	const late = document.createElement("div");
+	late.setAttribute("data-row-key", "late");
+	section.appendChild(late);
+	section.setAttribute("data-status", "working");
+	await new Promise((r) => setTimeout(r, 400));
+	assert.equal(workRow()?.style.display, "", "no queued frame or observer re-hides rows after unmount");
+	assert.deepEqual(p.errors, []);
+});
+
+it("clears a dictation failure alert when a later segment transcribes", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	installFakeMic();
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	const realFetch = globalThis.fetch;
+	let transcribeCalls = 0;
+	const sent: { text?: unknown }[] = [];
+	Object.assign(globalThis, {
+		fetch: async (url: unknown, init?: { body?: unknown }) => {
+			if (String(url).includes("dictate-turn")) {
+				sent.push(JSON.parse(String(init?.body ?? "{}")) as { text?: unknown });
+				return { ok: true, status: 200, json: async () => ({ sent: true }) };
+			}
+			transcribeCalls += 1;
+			if (transcribeCalls === 1) {
+				return { ok: false, status: 502, text: async () => "service down" };
+			}
+			return { ok: true, status: 200, json: async () => ({ text: "second turn" }) };
+		},
+	});
+	try {
+		p.render(
+			<Composer.Root onSubmit={() => {}} toText={() => ""}>
+				<HandsFreeControls {...controls(inserted)} />
+			</Composer.Root>,
+		);
+		installFakeMic();
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Hands-free" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		FakeAnalyser.level = 0;
+		// The first segment fails upstream: its reason shows.
+		{
+			const deadline = Date.now() + 10000;
+			while (p.screen.queryByText("service down") === null && Date.now() < deadline) {
+				await new Promise((r) => setTimeout(r, 25));
+			}
+		}
+		assert.ok(p.screen.queryByText("service down") !== null, "the failure reason shows");
+		assert.ok(p.screen.queryByRole("alert") !== null);
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		FakeAnalyser.level = 0;
+		{
+			const deadline = Date.now() + 10000;
+			while (sent.length < 1 && Date.now() < deadline) {
+				await new Promise((r) => setTimeout(r, 25));
+			}
+		}
+		assert.equal(sent.length, 1);
+		assert.equal(sent[0]?.text, "second turn");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.equal(p.screen.queryByRole("alert"), null, "the stale failure alert is gone");
+		assert.deepEqual(p.errors, []);
+	} finally {
+		FakeAnalyser.level = 0;
+		Object.assign(globalThis, { fetch: realFetch });
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	}
 });

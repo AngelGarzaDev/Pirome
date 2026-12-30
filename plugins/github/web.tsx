@@ -24,6 +24,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { SignInForm, SignInResume } from "@earendil-works/pi-roam/v1/web/auth";
 import { useEffect, useState } from "react";
+import { HANDS_FREE_MODE_EVENT, HANDS_FREE_MODE_KEY } from "../hands-free/contract.ts";
 import { CredentialKind, PushApproval } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { GITHUB_FLOW } from "./own.ts";
@@ -51,9 +52,9 @@ function reposOf(text: string): string[] {
 		.filter((line) => line !== "");
 }
 
-/** Hands-free's browser key and event (pirome.hands-free's toggle writes both): the posture this page is in. */
-const HANDS_FREE_KEY = "pirome.hands-free:on";
-const HANDS_FREE_EVENT = "pirome-hands-free-mode";
+/** Hands-free's browser key and event, from its contract (pirome.hands-free's toggle writes both). */
+const HANDS_FREE_KEY = HANDS_FREE_MODE_KEY;
+const HANDS_FREE_EVENT = HANDS_FREE_MODE_EVENT;
 
 function readHandsFree(): boolean {
 	try {
