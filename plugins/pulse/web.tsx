@@ -6,12 +6,14 @@ import { Notice, Text } from "@earendil-works/elanor-react";
 import {
 	type Context,
 	defineFacet,
+	type Preference,
 	type RequestId,
 	RequestInbox,
 	reportError,
 	Translations,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { MyPreferences, readPreferenceValue } from "@earendil-works/pi-roam/v1/preferences";
 import {
 	Components,
 	componentOf,
@@ -31,7 +33,19 @@ import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyBlocked, dismissPulse, focusedSession, type PulseEvent, prunePulse, usePulse } from "./alerts.ts";
 import { messages } from "./messages.ts";
-import { BlockedPref, BrowserPref, browserNotificationsActive, FinishedPref, ToastsPref } from "./own.ts";
+import {
+	BlockedPref,
+	BrowserPref,
+	browserNotificationsActive,
+	FinishedPref,
+	LegacyBlockedPref,
+	LegacyBrowserPref,
+	LegacyFinishedPref,
+	LegacyToastsPref,
+	legacyCopy,
+	MigratedPref,
+	ToastsPref,
+} from "./own.ts";
 import styles from "./pulse.module.css";
 import { contributeRail, PulseSessionMark } from "./rail.tsx";
 
@@ -163,12 +177,111 @@ function PulseHold() {
 	const blockedCount = blockedPref ? state.blocked.size : 0;
 	return (
 		<>
+			<LegacyMigration />
 			<output aria-live="polite" className={styles.srOnly}>
 				{blockedCount > 0 ? t("blockedAnnouncement", blockedCount) : ""}
 			</output>
 			<Toasts />
 		</>
 	);
+}
+
+/** What the migration's holds read: each preference's current row. */
+const CURRENT = ["current"] as const;
+
+/**
+ * The one-time legacy migration (own.ts's `PulseLegacyPairs`): the rename orphaned the person's
+ * `angel.pulse.*` rows (never deleted, unreadable while unregistered). Once the legacy preferences are
+ * declared again their effective values read here; each whose current replacement still stands at its
+ * default copies over (`legacyCopy`), then the migrated flag is set so it never runs again. Waits for
+ * every hold to be ready: an effective read before its row arrives is the default, and migrating on
+ * defaults would flag a person migrated before their legacy choice was ever seen.
+ */
+function LegacyMigration() {
+	const action = useAction();
+	const started = useRef(false);
+	const migratedHold = useHeld(MyPreferences, { key: MigratedPref.name }, CURRENT);
+	const blockedHold = useHeld(MyPreferences, { key: BlockedPref.name }, CURRENT);
+	const finishedHold = useHeld(MyPreferences, { key: FinishedPref.name }, CURRENT);
+	const toastsHold = useHeld(MyPreferences, { key: ToastsPref.name }, CURRENT);
+	const browserHold = useHeld(MyPreferences, { key: BrowserPref.name }, CURRENT);
+	const legacyBlockedHold = useHeld(MyPreferences, { key: LegacyBlockedPref.name }, CURRENT);
+	const legacyFinishedHold = useHeld(MyPreferences, { key: LegacyFinishedPref.name }, CURRENT);
+	const legacyToastsHold = useHeld(MyPreferences, { key: LegacyToastsPref.name }, CURRENT);
+	const legacyBrowserHold = useHeld(MyPreferences, { key: LegacyBrowserPref.name }, CURRENT);
+	const heldValue = (preference: Preference<boolean>, hold: typeof blockedHold) =>
+		hold.kind === "ready" ? readPreferenceValue(preference, hold.held.data.current) : undefined;
+	const migrated = heldValue(MigratedPref, migratedHold);
+	const blocked = heldValue(BlockedPref, blockedHold);
+	const finished = heldValue(FinishedPref, finishedHold);
+	const toasts = heldValue(ToastsPref, toastsHold);
+	const browser = heldValue(BrowserPref, browserHold);
+	const legacyBlocked = heldValue(LegacyBlockedPref, legacyBlockedHold);
+	const legacyFinished = heldValue(LegacyFinishedPref, legacyFinishedHold);
+	const legacyToasts = heldValue(LegacyToastsPref, legacyToastsHold);
+	const legacyBrowser = heldValue(LegacyBrowserPref, legacyBrowserHold);
+	const ready =
+		migrated !== undefined &&
+		blocked !== undefined &&
+		finished !== undefined &&
+		toasts !== undefined &&
+		browser !== undefined &&
+		legacyBlocked !== undefined &&
+		legacyFinished !== undefined &&
+		legacyToasts !== undefined &&
+		legacyBrowser !== undefined;
+	useEffect(() => {
+		if (!ready || migrated || started.current) return;
+		if (
+			migratedHold.kind !== "ready" ||
+			blockedHold.kind !== "ready" ||
+			finishedHold.kind !== "ready" ||
+			toastsHold.kind !== "ready" ||
+			browserHold.kind !== "ready"
+		)
+			return;
+		started.current = true;
+		const writes: ((ctx: Context) => Promise<void>)[] = [];
+		const plan = (
+			preference: Preference<boolean>,
+			current: boolean | undefined,
+			legacy: boolean | undefined,
+			hold: typeof blockedHold,
+		) => {
+			if (current === undefined || legacy === undefined || hold.kind !== "ready") return;
+			if (!legacyCopy(current, legacy, preference.default)) return;
+			writes.push((ctx) =>
+				hold.held.plain.set({ version: preference.version, value: legacy }, ctx).then(() => undefined),
+			);
+		};
+		plan(BlockedPref, blocked, legacyBlocked, blockedHold);
+		plan(FinishedPref, finished, legacyFinished, finishedHold);
+		plan(ToastsPref, toasts, legacyToasts, toastsHold);
+		plan(BrowserPref, browser, legacyBrowser, browserHold);
+		const flag = migratedHold.held.plain.set;
+		void action.run(async (ctx) => {
+			for (const write of writes) await write(ctx);
+			await flag({ version: MigratedPref.version, value: true }, ctx);
+		});
+	}, [
+		ready,
+		migrated,
+		blocked,
+		finished,
+		toasts,
+		browser,
+		legacyBlocked,
+		legacyFinished,
+		legacyToasts,
+		legacyBrowser,
+		migratedHold,
+		blockedHold,
+		finishedHold,
+		toastsHold,
+		browserHold,
+		action,
+	]);
+	return null;
 }
 
 /**
