@@ -72,9 +72,9 @@ afterEach(async () => {
 	page = null;
 });
 
-function controls(inserted: string[]): ComposerButtonProps {
+function controls(inserted: string[], conversation = "1"): ComposerButtonProps {
 	return {
-		where: { workspace: ids.workspace("pi"), conversation: ids.conversation("1") },
+		where: { workspace: ids.workspace("pi"), conversation: ids.conversation(conversation) },
 		insert: (value) => {
 			if (typeof value === "string") inserted.push(value);
 		},
@@ -115,22 +115,43 @@ it("one tap on Hands-free begins listening, with no second tap on Dictate", asyn
 	assert.deepEqual(p.errors, []);
 });
 
-it("resumes listening when a session switch remounts the composer", async () => {
+it("resumes listening when the same session remounts the composer", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls key="conv1" {...controls(inserted)} />);
+	p.render(<HandsFreeControls key="a" {...controls(inserted)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
 	await p.screen.findByRole("button", { name: "Stop" });
 	const calls = micCalls;
-	// The real session view keys its composer by conversation, so a switch remounts it (a key change
-	// here) with the mode remembered on: listening resumes there instead of sitting idle.
-	p.render(<HandsFreeControls key="conv2" {...controls(inserted)} />);
+	// A remount inside the same session (a tab reload, a replayed mount) with the mode remembered on:
+	// listening resumes there instead of sitting idle under an "on" button.
+	p.render(<HandsFreeControls key="b" {...controls(inserted)} />);
 	// The old tree's Stop is still on screen until the remount commits: its idle Dictate is the sign.
 	await p.screen.findByRole("button", { name: "Dictate" });
 	await p.screen.findByRole("button", { name: "Stop" });
 	assert.ok(micCalls > calls, "the remounted composer opened the mic again");
+	assert.deepEqual(p.errors, []);
+});
+
+it("turns hands-free off when navigating to another session, and forgets it", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	p.render(<HandsFreeControls key="a" {...controls(inserted)} />);
+	installFakeMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	await p.screen.findByRole("button", { name: "Stop" });
+	// The real session view keys its composer by conversation, so a switch remounts it for the new
+	// conversation: hands-free turns off there, Dictate gone.
+	p.render(<HandsFreeControls key="b" {...controls(inserted, "2")} />);
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
+	assert.equal(p.screen.queryByRole("button", { name: "Stop" }), null);
+	// Coming back to the first session finds it still off: the setting was forgotten, not remembered.
+	p.render(<HandsFreeControls key="c" {...controls(inserted)} />);
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
 	assert.deepEqual(p.errors, []);
 });
 
@@ -335,6 +356,75 @@ it("draws no Listen button on an answer foot while hands-free is off", async () 
 	await p.screen.findByText("built-in foot");
 	assert.equal(p.screen.queryByRole("button", { name: /listen|stop|retry/i }), null);
 	assert.deepEqual(p.errors, []);
+});
+
+/** A stand-in `Audio` that ends at once, and a speak route answering one fake clip per call. */
+class FakeAudio {
+	onended: (() => void) | null = null;
+	onerror: ((event: unknown) => void) | null = null;
+	play(): Promise<void> {
+		queueMicrotask(() => this.onended?.());
+		return Promise.resolve();
+	}
+	pause(): void {}
+}
+
+function stubSpeak(): { calls: () => number; restore: () => void } {
+	let calls = 0;
+	const realFetch = globalThis.fetch;
+	const realAudio = globalThis.Audio;
+	const realCreate = URL.createObjectURL;
+	const realRevoke = URL.revokeObjectURL;
+	Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: FakeAudio });
+	Object.assign(globalThis, {
+		fetch: async () => {
+			calls += 1;
+			return { ok: true, status: 200, blob: async () => new Blob(["audio"]) };
+		},
+	});
+	URL.createObjectURL = () => "blob:fake";
+	URL.revokeObjectURL = () => {};
+	return {
+		calls: () => calls,
+		restore: () => {
+			Object.assign(globalThis, { fetch: realFetch });
+			Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
+			URL.createObjectURL = realCreate;
+			URL.revokeObjectURL = realRevoke;
+		},
+	};
+}
+
+it("reads a just-arrived answer aloud when hands-free is already on", async () => {
+	const p = await startPage(true);
+	const speak = stubSpeak();
+	try {
+		// The foot mounts at completion with arrived already true (written in while shown). Its own key:
+		// answers already read in this page's life are never read twice, across tests too.
+		p.render(<AutoReadFoot {...footProps()} arrived answer={{ key: "fresh-answer", markdown: "Hello there." }} />);
+		await p.screen.findByText("built-in foot");
+		const deadline = Date.now() + 5000;
+		while (speak.calls() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+		assert.equal(speak.calls(), 1);
+		assert.equal(p.screen.queryByRole("alert"), null);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		speak.restore();
+	}
+});
+
+it("does not read a historical answer aloud", async () => {
+	const p = await startPage(true);
+	const speak = stubSpeak();
+	try {
+		p.render(<AutoReadFoot {...footProps()} />);
+		await p.screen.findByText("built-in foot");
+		await new Promise((r) => setTimeout(r, 400));
+		assert.equal(speak.calls(), 0);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		speak.restore();
+	}
 });
 
 it("draws no Listen button on an answer foot while hands-free is on", async () => {

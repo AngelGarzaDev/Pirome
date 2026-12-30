@@ -11,6 +11,10 @@
 
 ### Fixed
 
+- Replies were never read aloud: the answer foot mounts only once an answer is finished, with
+  `arrived` already true, so watching for its false-to-true transition never fired. A foot mounting
+  into an already hands-free session now reads its just-arrived answer once; historical answers and
+  answers present when hands-free is turned on stay silent.
 - The filter hid a going run's live line too, so the transcript's bottom showed no "Working…" text or comet
   while the agent worked — a blank bottom with no sign anything was happening. The live line (its working
   comet drawn only while the run goes on) now stays visible while hands-free is on; its settled summary hides
@@ -22,10 +26,11 @@
   from the front of a running recorder, stripping the container header (WebM/MP4/Ogg) the service's
   decoder needs. Idle stretch is now shed by rotating to a fresh recorder instead of trimming, and a
   segment is only ever its own recorder's slices from the first.
-- Switching sessions (or reloading the tab) left hands-free showing on while nothing listened: the
-  composer remounts per conversation and a fresh mount sat idle. Listening now resumes on remount in a
-  tab where hands-free was tapped on (one mic per page; a second pane says so instead of opening
-  another). A fresh tab still waits for a tap on Dictate.
+- Hands-free is now scoped to its session: navigating to another session turns it off and forgets it
+  (storage and resume cleared), so coming back starts off — superseding the earlier resume-across-
+  switches behavior. Remounting within the same session (a tab reload, a replayed mount) still resumes
+  listening (one mic per page; a second pane says so instead of opening another). A fresh tab still
+  waits for a tap on Dictate.
 - Dictation and read-aloud never reached the speech routes: the page fetched them with a plain `fetch`,
   which carries no sign-in, so Roam answered 401 at admission before any route ran. The page now sends its
   sign-in token as a bearer token on both fetches (as the sign-in plugin's own sign-out does).
