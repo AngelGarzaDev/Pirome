@@ -175,6 +175,18 @@ function readAloudActive(): boolean {
 	return readAloudCount > 0;
 }
 
+/** Stops the read-aloud in flight (barge-in): registered by the playing foot, cleared as it ends. */
+let interruptReadAloud: (() => void) | null = null;
+
+/**
+ * Barge-in: sustained loudness over this level, for this long, while a reply plays stops the reply
+ * and takes the person's speech as the next turn. Only armed when the browser confirms echo
+ * cancellation actually applied to the mic track — without it the speakers' own voice would trigger
+ * the interrupt the moment a reply starts.
+ */
+const BARGE_LEVEL = 0.03;
+const BARGE_MS = 400;
+
 /** The composer's hands-free controls (exported for page tests): the toggle beside Send, and — only while
  * hands-free is on — Dictate. Turning it on starts listening in the same tap (DictateButton's autoStart).
  * No in-between: off is fully manual typing, on is the full voice posture. It is scoped to this
@@ -305,6 +317,9 @@ function DictateButtonInner({
 	const loopRef = useRef(false);
 	const taintedRef = useRef(false);
 	const lastChunkAtRef = useRef(0);
+	const bargeEnabledRef = useRef(false);
+	const bargeMsRef = useRef(0);
+	const lastBargeAtRef = useRef(0);
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
 	const fetchRef = useRef<AbortController | null>(null);
 
@@ -451,13 +466,28 @@ function DictateButtonInner({
 			if (recorderRef.current !== recorder || event.data.size === 0 || cancelledRef.current) return;
 			// Turn-based: while a reply is being read aloud, captured audio is dropped, not transcribed.
 			// The running recorder is tainted by those slices; the first slice after playback rotates it.
+			// Barge-in is the one exception: sustained speech over the reply (echo cancellation
+			// confirmed applied) stops the reply and capture resumes as the next turn.
 			if (readAloudActive()) {
 				vadRef.current.reset();
 				taintedRef.current = true;
+				if (bargeEnabledRef.current && analyserRef.current !== null && interruptReadAloud !== null) {
+					const now = performance.now();
+					const dt =
+						lastBargeAtRef.current === 0 ? 100 : Math.min(500, Math.max(20, now - lastBargeAtRef.current));
+					lastBargeAtRef.current = now;
+					if (analyserLevel() > BARGE_LEVEL) bargeMsRef.current += dt;
+					else bargeMsRef.current = Math.max(0, bargeMsRef.current - dt * 2);
+					if (bargeMsRef.current >= BARGE_MS) {
+						bargeMsRef.current = 0;
+						interruptReadAloud();
+					}
+				}
 				return;
 			}
 			if (taintedRef.current) {
 				taintedRef.current = false;
+				bargeMsRef.current = 0;
 				vadRef.current.reset();
 				if (!beginSegment() && loopRef.current) {
 					setError(t("recordingFailed"));
@@ -621,6 +651,15 @@ function DictateButtonInner({
 			return;
 		}
 		streamRef.current = stream;
+		// Barge-in only where echo cancellation demonstrably applied to this track (see BARGE_LEVEL):
+		// a browser that reports anything else keeps plain turn-taking.
+		try {
+			bargeEnabledRef.current = stream.getAudioTracks()[0]?.getSettings().echoCancellation === true;
+		} catch {
+			bargeEnabledRef.current = false;
+		}
+		bargeMsRef.current = 0;
+		lastBargeAtRef.current = 0;
 		// The detector: loudness from an analyser on the same stream. Unavailable (no AudioContext)
 		// just means the manual Stop ends segments.
 		try {
@@ -767,6 +806,10 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		const generation = generationRef.current;
 		setError(null);
 		readAloudCount += 1;
+		// Barge-in stops this playback through stop() (which also marks the answer read, so it never
+		// resumes): registered for this play only, cleared below if still ours.
+		const interrupt = () => stop();
+		interruptReadAloud = interrupt;
 		// One chunk fetched as a playable blob URL, or null when stopped/superseded or the route answered
 		// an error (already shown). The next chunk fetches while the current clip plays, so clips follow
 		// back to back instead of a generation-length silence between them (a cold local TTS model can
@@ -827,6 +870,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 			}
 		} finally {
 			readAloudCount = Math.max(0, readAloudCount - 1);
+			if (interruptReadAloud === interrupt) interruptReadAloud = null;
 			if (generationRef.current === generation) {
 				revokeAll();
 			}

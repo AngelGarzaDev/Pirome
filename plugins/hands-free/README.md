@@ -40,7 +40,11 @@ per-answer Listen buttons — is gone.
   the current stretch and inserts it at the cursor — a manually stopped
   stretch is never sent as a turn on its own. While a reply is being read aloud, captured
   audio is dropped — the turns take turns — and listening resumes when the
-  reply ends. Each dictated turn that is sent also tells the agent hands-free
+  reply ends, with one exception: talk over the reply and it stops (barge-in),
+  and what you said next becomes the following turn. Barge-in only arms when the
+  browser confirms echo cancellation actually applied to the mic, so the reply's
+  own voice can never trigger it; where that cannot be confirmed, plain
+  turn-taking stays. Each dictated turn that is sent also tells the agent hands-free
   is on: the turn goes to the agent with a short note appended to its text
   (never shown in the transcript — the turn draws as your ordinary message,
   words only), asking it to shape only its reply to that message for the
