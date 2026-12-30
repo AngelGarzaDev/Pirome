@@ -11,26 +11,29 @@ tools and modifies no MCP server.
 
 ## What it needs from Angel (Dockhand side)
 
-The gate can only gate tools that exist. The upstream `mcp-dockhand` server runs read-only
-(`MCP_READ_ONLY=true`), so its write tools are not registered at all until their exact names are re-admitted in
-the mcp-dockhand stack's environment:
+The gate can only gate tools that exist, and read-only registration is the other half of the surface: with
+only reads registered there is nothing to approve, and with reads and writes in one process, one credential
+reaches both. The deployment this plugin is built for is `deploy/dockhand/` in this repository — one compose
+file running mcp-dockhand twice: a **read** instance on a least-privilege credential registering only read
+tools, and a **write** instance on the admin credential registering only the write tools named there
+(`start_container`, `stop_container`, `restart_container`, `start_stack`, `stop_stack`, `restart_stack`,
+`create_stack`, `update_stack_compose`, `pull_image`, `update_container`, `scan_image`, `exec_container`).
+Its README (`deploy/dockhand/README.md`) is the setup: create the two tokens, start the stack, verify each
+instance's `get_server_info` toolPolicy, and make two MCP server things in Pi Roam, both aliased `Dockhand`
+(the gate matches the whole `dockhand`-prefixed alias family, hash suffixes included, so both instances'
+calls are gated by the same rules).
 
-```text
-MCP_TOOLS_ALLOW=start_container,stop_container,restart_container,start_stack,stop_stack,restart_stack,create_stack,update_stack_compose,pull_image,update_container,scan_image,exec_container
-```
+Registering more write tools on the write instance later needs no matching plugin change — the gate below
+is on by default for every tool that is not a known read — but register deliberately all the same:
+registration decides what an agent can reach at all, and the gate is the only thing standing between an
+`ask` and a call. This plugin never widens registration itself; until a write instance is deployed,
+installing it has no observable effect.
 
-Registering more write tools later needs no matching plugin change — the gate below is on by default
-for every tool that is not a known read — but re-admit deliberately all the same: registration decides
-what an agent can reach at all, and the gate is the only thing standing between an `ask` and a call.
-
-That change is Angel's, made in the Dockhand stack — this plugin never widens MCP registration itself. Until it
-is made (and the stack redeployed), installing the plugin has no observable effect: there are no registered
-write calls to gate. Verify with the server's `get_server_info` toolPolicy (`readOnly`, `registered`,
-`readmittedWriteTools`) once redeployed.
-
-Pair the redeploy with `MCP_TOOLS_DENY` for the secret-returning reads the runbook lists
-(`get_stack_env_raw`, credential reads, secret providers, auth tokens): this gate governs writes, not reads, and
-a read that returns a secret to the agent is out of its reach by design.
+The read instance registers no writes by construction, which is also how secret-returning reads
+(`get_stack_env_raw`, credential reads, secret providers, auth tokens) stay out of an agent's reach: this
+gate governs writes, not reads, and a read that returns a secret to the agent is out of its reach by
+design — keep such tools unregistered on the write instance and off the read instance's tool set (the
+stack's deny-list caveats are in its README).
 
 ## The gate
 
@@ -67,7 +70,8 @@ otherwise allow|ask|deny
 
 - `*` in a pattern matches any text (`*_stack` matches the stack tools; patterns match bare tool names).
 - `environment=` narrows a rule to a call's environment (its `environmentId` argument — the one spelling
-  mcp-dockhand's tools carry; no other key is consulted, so a decoy argument can't steer it). A narrowed rule
+  mcp-dockhand's tools carry; no other key is consulted, so a decoy argument can't steer it; `env=` is
+  accepted as an alias). A narrowed rule
   beats an unnarrowed one for that environment — `allow restart_container environment=3` alongside the broad
   `ask restart_container` auto-allows env 3 and still asks elsewhere, and a narrowed rule can likewise soften a
   broad `deny` for its environment only. That exception is the tier system's purpose; write it knowingly. A
@@ -142,9 +146,9 @@ changed-after-ask machinery is the recipe's, generalized from command strings to
   verdict matches the tool (and optionally its environment), and the person reads a capped, redacted argument
   summary instead of a command string.
 - **Refused — gating reads by default, widening registration, secret-bearing tools:** known reads pass untouched
-  unless a rule names them (secret-returning reads are `MCP_TOOLS_DENY`'s job, server-side); the plugin never
-  touches `MCP_TOOLS_ALLOW`; a gated tool's arguments reach a person only as the capped, redacted summary, and a
-  call that cannot be shown whole is refused instead of asked about.
+  unless a rule names them (secret-returning reads stay unregistered or denied server-side, in the
+  `deploy/dockhand/` stack); the plugin never touches registration; a gated tool's arguments reach a person
+  only as the capped, redacted summary, and a call that cannot be shown whole is refused instead of asked about.
 - **Refused — an admission list of write tools to gate:** enumerating today's writes fails open the day the
   server registers a new one (`exec_container` was the standing example). The inverted default above replaces
   it; a custom approval form beyond the default yes/no is likewise unneeded in v1.
