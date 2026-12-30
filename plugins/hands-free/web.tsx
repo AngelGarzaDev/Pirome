@@ -26,6 +26,7 @@ import {
 	type SpeechSettingsValue,
 	speechChunks,
 	speechErrorText,
+	VadSegmenter,
 } from "./speech-client.ts";
 
 const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
@@ -123,6 +124,13 @@ let micOwner: object | null = null;
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
 
+/** Answers being read aloud right now: turn-based listening drops captured audio while any play. */
+let readAloudCount = 0;
+
+function readAloudActive(): boolean {
+	return readAloudCount > 0;
+}
+
 /** The composer's hands-free controls (exported for page tests): the toggle beside Send, and — only while
  * hands-free is on — Dictate. Turning it on starts listening in the same tap (DictateButton's autoStart).
  * No in-between: off is fully manual typing, on is the full voice posture. The filter this chat shows
@@ -186,49 +194,50 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 }
 
 function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?: boolean }) {
-	const [state, setState] = useState<"idle" | "starting" | "recording" | "transcribing">("idle");
+	const [state, setState] = useState<"idle" | "starting" | "listening">("idle");
 	const [error, setError] = useState<string | null>(null);
 	const recorderRef = useRef<MediaRecorder | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
+	const audioCtxRef = useRef<AudioContext | null>(null);
+	const analyserRef = useRef<AnalyserNode | null>(null);
+	const levelDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
 	const chunksRef = useRef<Blob[]>([]);
 	const cancelledRef = useRef(false);
 	const startGenerationRef = useRef(0);
 	const micTokenRef = useRef<object>({});
+	const vadRef = useRef(new VadSegmenter());
+	const loopRef = useRef(false);
+	const lastChunkAtRef = useRef(0);
+	const queueRef = useRef<Promise<void>>(Promise.resolve());
 
 	const releaseMic = useCallback(() => {
 		if (micOwner === micTokenRef.current) micOwner = null;
 	}, []);
 
-	const stopStream = () => {
+	const stopStream = useCallback(() => {
 		streamRef.current?.getTracks().forEach((track) => {
 			track.stop();
 		});
 		streamRef.current = null;
-	};
+		analyserRef.current = null;
+		const ctx = audioCtxRef.current;
+		audioCtxRef.current = null;
+		if (ctx) void ctx.close().catch(() => {});
+	}, []);
 
-	const finish = async () => {
-		const recorder = recorderRef.current;
+	/** End listening for good (manual stop, failure, unmount): mic given back, next tap starts again. */
+	const teardown = useCallback(() => {
+		loopRef.current = false;
 		releaseMic();
 		stopStream();
-		if (!recorder) {
-			if (!cancelledRef.current) setState("idle");
-			return;
-		}
-		const blob = new Blob(chunksRef.current, {
-			type: recorder?.mimeType || "audio/webm",
-		});
-		chunksRef.current = [];
-		recorderRef.current = null;
-		if (cancelledRef.current) {
-			setState("idle");
-			return;
-		}
+		if (!cancelledRef.current) setState("idle");
+	}, [releaseMic, stopStream]);
+
+	const transcribeSegment = async (blob: Blob) => {
 		if (blob.size === 0) {
-			setError("No audio was recorded.");
-			setState("idle");
+			if (!cancelledRef.current) setError("No audio was recorded.");
 			return;
 		}
-		setState("transcribing");
 		try {
 			const res = await fetch(handsFreePlugin.route("transcribe"), {
 				method: "POST",
@@ -251,7 +260,104 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 				setError("Transcription failed — Pi Roam could not be reached. Please try again.");
 			}
 		}
-		if (!cancelledRef.current) setState("idle");
+	};
+
+	/** Segments transcribe in the order spoken, while capture of the next is already running. */
+	const enqueueSegment = (blob: Blob) => {
+		queueRef.current = queueRef.current.then(() => transcribeSegment(blob));
+	};
+
+	const analyserLevel = (): number => {
+		const analyser = analyserRef.current;
+		if (analyser === null) return 0;
+		if (levelDataRef.current === null || levelDataRef.current.length !== analyser.fftSize) {
+			levelDataRef.current = new Uint8Array(analyser.fftSize);
+		}
+		const data = levelDataRef.current;
+		analyser.getByteTimeDomainData(data);
+		let sum = 0;
+		for (const value of data) {
+			const deviation = (value - 128) / 128;
+			sum += deviation * deviation;
+		}
+		return Math.sqrt(sum / data.length);
+	};
+
+	/**
+	 * One recorder per segment on the listening stream, started with a short timeslice so the detector
+	 * sees the level every slice. A detected stop (or the segment cap) finalizes the segment and starts
+	 * the next recorder in the same breath; a manual stop finalizes whatever was said and ends listening.
+	 */
+	const startSegmentRecorder = (): boolean => {
+		const stream = streamRef.current;
+		if (stream === null) return false;
+		let recorder: MediaRecorder;
+		try {
+			const mime = pickRecordingMime((m) => MediaRecorder.isTypeSupported(m));
+			recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+		} catch {
+			return false;
+		}
+		recorderRef.current = recorder;
+		chunksRef.current = [];
+		lastChunkAtRef.current = performance.now();
+		recorder.ondataavailable = (event) => {
+			if (event.data.size === 0 || cancelledRef.current) return;
+			// Turn-based: while a reply is being read aloud, captured audio is dropped, not transcribed.
+			if (readAloudActive()) {
+				vadRef.current.reset();
+				chunksRef.current = [];
+				return;
+			}
+			chunksRef.current.push(event.data);
+			const now = performance.now();
+			const dt = Math.min(500, Math.max(20, now - lastChunkAtRef.current));
+			lastChunkAtRef.current = now;
+			if (analyserRef.current === null) {
+				// No detector in this browser: keep the last minute or so for a manual Stop.
+				if (chunksRef.current.length > 600) chunksRef.current.splice(0, chunksRef.current.length - 600);
+				return;
+			}
+			const vad = vadRef.current;
+			const ended = vad.feed(analyserLevel(), dt) === "ended";
+			if (!vad.speaking && chunksRef.current.length > 3) {
+				// Idle or just-reset: keep only a short pre-speech tail so onsets are not clipped.
+				chunksRef.current.splice(0, chunksRef.current.length - 3);
+			}
+			if (!ended) return;
+			const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+			chunksRef.current = [];
+			if (recorder.state !== "inactive") recorder.stop();
+			enqueueSegment(blob);
+			if (loopRef.current && !cancelledRef.current && !startSegmentRecorder()) {
+				setError("Recording failed — please try again.");
+				teardown();
+			}
+		};
+		recorder.onerror = () => {
+			if (recorderRef.current !== recorder) return;
+			recorderRef.current = null;
+			chunksRef.current = [];
+			if (!cancelledRef.current) setError("Recording failed — please try again.");
+			teardown();
+		};
+		recorder.onstop = () => {
+			// Only the current recorder's stop while the loop is off is a manual end of listening; a
+			// superseded segment's stop (the next segment already started) settles nothing.
+			if (recorderRef.current !== recorder || cancelledRef.current || loopRef.current) return;
+			const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+			const hadSpeech = vadRef.current.speaking;
+			const hasDetector = analyserRef.current !== null;
+			chunksRef.current = [];
+			recorderRef.current = null;
+			teardown();
+			// With a detector, a manually stopped silence is nothing to transcribe; without one
+			// (a browser with no AudioContext) whatever was recorded goes as it always did.
+			if (hasDetector && !hadSpeech) return;
+			enqueueSegment(blob);
+		};
+		recorder.start(100);
+		return true;
 	};
 
 	const start = async () => {
@@ -263,7 +369,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			return;
 		}
 		// One mic in the page: a resumed pane arriving while another already listens says so instead of
-		// opening a second stream. Claimed here, given back by whichever exit does not reach recording.
+		// opening a second stream. Claimed here, given back by whichever exit does not reach listening.
 		if (micOwner !== null && micOwner !== micTokenRef.current) {
 			setError("Hands-free is already listening in another pane.");
 			setState("idle");
@@ -307,29 +413,49 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			setState("idle");
 			return;
 		}
-		const mime = pickRecordingMime((m) => MediaRecorder.isTypeSupported(m));
-		const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
 		streamRef.current = stream;
-		recorderRef.current = recorder;
-		chunksRef.current = [];
-		recorder.ondataavailable = (event) => {
-			if (event.data.size > 0) chunksRef.current.push(event.data);
-		};
-		recorder.onerror = () => {
-			releaseMic();
-			recorderRef.current = null;
-			chunksRef.current = [];
-			stopStream();
-			if (!cancelledRef.current) {
-				setError("Recording failed — please try again.");
-				setState("idle");
+		// The detector: loudness from an analyser on the same stream. Unavailable (no AudioContext)
+		// just means the manual Stop ends segments, as before.
+		try {
+			const AC =
+				(
+					globalThis as {
+						AudioContext?: typeof AudioContext;
+						webkitAudioContext?: typeof AudioContext;
+					}
+				).AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+			if (AC) {
+				const ctx = new AC();
+				audioCtxRef.current = ctx;
+				const source = ctx.createMediaStreamSource(stream);
+				const analyser = ctx.createAnalyser();
+				analyser.fftSize = 512;
+				source.connect(analyser);
+				analyserRef.current = analyser;
+				void ctx.resume().catch(() => {});
 			}
-		};
-		recorder.onstop = () => {
-			void finish();
-		};
-		recorder.start();
-		setState("recording");
+		} catch {
+			analyserRef.current = null;
+		}
+		vadRef.current.reset();
+		loopRef.current = true;
+		if (!startSegmentRecorder()) {
+			setError("Recording failed — please try again.");
+			teardown();
+			return;
+		}
+		setState("listening");
+	};
+
+	/** Tap while listening: finish the current segment now (transcribed automatically) and stop listening. */
+	const stopListening = () => {
+		loopRef.current = false;
+		const recorder = recorderRef.current;
+		if (recorder && recorder.state !== "inactive") {
+			recorder.stop();
+		} else {
+			teardown();
+		}
 	};
 
 	// Listening begins here, on mount, when autoStart: the tap that turned hands-free on in this
@@ -344,8 +470,9 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 
 	useEffect(() => {
 		return () => {
-			releaseMic();
 			cancelledRef.current = true;
+			loopRef.current = false;
+			releaseMic();
 			const recorder = recorderRef.current;
 			if (recorder && recorder.state !== "inactive") {
 				recorder.onstop = null;
@@ -355,32 +482,21 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 					// Already stopped.
 				}
 			}
-			streamRef.current?.getTracks().forEach((track) => {
-				track.stop();
-			});
-			streamRef.current = null;
+			stopStream();
 		};
-	}, [releaseMic]);
+	}, [releaseMic, stopStream]);
 
-	const label =
-		state === "recording"
-			? "Stop"
-			: state === "starting"
-				? "Starting…"
-				: state === "transcribing"
-					? "Transcribing…"
-					: "Dictate";
+	const label = state === "listening" ? "Stop" : state === "starting" ? "Starting…" : "Dictate";
 
 	return (
 		<span className={styles.wrap}>
 			<button
 				type="button"
 				className={styles.button}
-				disabled={state === "transcribing" || state === "starting"}
+				disabled={state === "starting"}
 				onClick={() => {
-					if (state === "recording") {
-						const rec = recorderRef.current;
-						if (rec && rec.state !== "inactive") rec.stop();
+					if (state === "listening") {
+						stopListening();
 					} else if (state === "idle") {
 						void start();
 					}
@@ -396,7 +512,6 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 		</span>
 	);
 }
-
 /**
  * What a finished answer gets from hands-free (exported for page tests): the built-in foot, unchanged,
  * and no button of its own — there is no per-answer Listen button in either mode. An answer that
@@ -437,6 +552,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		generationRef.current += 1;
 		const generation = generationRef.current;
 		setError(null);
+		readAloudCount += 1;
 		try {
 			for (const chunk of chunks) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
@@ -475,6 +591,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 				setError("Read-aloud failed — please try again.");
 			}
 		} finally {
+			readAloudCount = Math.max(0, readAloudCount - 1);
 			if (generationRef.current === generation) {
 				revokeAll();
 			}

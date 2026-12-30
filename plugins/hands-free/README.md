@@ -16,8 +16,10 @@ per-answer Listen buttons — is gone.
     the answers); thinking, tool work, and markers disappear until you tap
     it off;
   - each finished answer is read aloud automatically, once.
-  Speak, then tap **Stop** (the Dictate button while recording) to put your
-  words at the cursor. There is no Listen button on replies in either mode —
+  Speak, and when you stop (a pause of about a second), your words are
+  transcribed and put at the cursor automatically — no need to tap Stop.
+  Keep speaking for the next stretch; it lands as its own segment. There is
+  no Listen button on replies in either mode —
   automatic read-aloud while hands-free is on is the only way replies are
   spoken. Tap hands-free off and the full transcript comes back, listening
   stops, and any reply being read aloud stops. The choice is remembered in
@@ -25,12 +27,16 @@ per-answer Listen buttons — is gone.
   session's composer resumes the mic in the same tab, and reloading the tab
   does too); only a fresh tab waits for a tap on Dictate before it listens.
 - **Dictate** — while hands-free is on, a Dictate button sits beside the
-  toggle: it reads **Stop** while a clip is recording. The first clip starts
-  on the hands-free tap itself; tap Dictate again for each later one, and
-  your words appear at the cursor ready to edit or send. Recording happens
-  in your browser; nothing is sent until you stop. While hands-free is off
-  there is no Dictate button at all — typing is manual, by design: no
-  in-between.
+  toggle: it reads **Stop** while listening. Listening starts on the
+  hands-free tap itself. A detector in the page watches the loudness: when
+  you finish speaking and pause, that stretch is transcribed and your words
+  appear at the cursor ready to edit or send, and listening continues for
+  the next stretch. Tap Stop only to end listening manually (it transcribes
+  the current stretch first). While a reply is being read aloud, captured
+  audio is dropped — the turns take turns — and listening resumes when the
+  reply ends. Recording happens in your browser; a stretch is sent only
+  when you stop speaking. While hands-free is off there is no Dictate
+  button at all — typing is manual, by design: no in-between.
 - **Big approve/deny buttons** — actions that require a person's consent
   (the GitHub plugin's push approval) keep requiring a **physical tap**,
   never a voice command, but the buttons are large enough to hit without

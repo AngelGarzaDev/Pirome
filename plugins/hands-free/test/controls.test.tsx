@@ -204,6 +204,101 @@ it("sends the page's sign-in token on the transcription fetch, and inserts the t
 	assert.deepEqual(p.errors, []);
 });
 
+/** A loudness the test speaks in: the analyser fake fills its frame this many byte-steps from silence. */
+class FakeAnalyser {
+	static level = 0;
+	fftSize = 512;
+	getByteTimeDomainData(data: Uint8Array): void {
+		data.fill(128 + Math.round(FakeAnalyser.level));
+	}
+}
+
+class FakeAudioContext {
+	createMediaStreamSource(): { connect: () => void } {
+		return { connect: () => {} };
+	}
+	createAnalyser(): FakeAnalyser {
+		return new FakeAnalyser();
+	}
+	resume(): Promise<void> {
+		return Promise.resolve();
+	}
+	close(): Promise<void> {
+		return Promise.resolve();
+	}
+}
+
+/** A recorder emitting a slice every 20ms while recording, as a timesliced MediaRecorder does. */
+class SegmentRecorder {
+	static isTypeSupported(): boolean {
+		return true;
+	}
+	mimeType = "audio/webm";
+	state = "inactive";
+	ondataavailable: ((event: { data: Blob }) => void) | null = null;
+	onerror: (() => void) | null = null;
+	onstop: (() => void) | null = null;
+	#timer: ReturnType<typeof setInterval> | null = null;
+	start(): void {
+		this.state = "recording";
+		this.#timer = setInterval(() => this.ondataavailable?.({ data: new Blob(["x"]) }), 20);
+	}
+	stop(): void {
+		if (this.#timer !== null) clearInterval(this.#timer);
+		this.#timer = null;
+		this.state = "inactive";
+		this.onstop?.();
+	}
+}
+
+async function untilInserted(inserted: string[], count: number): Promise<void> {
+	const deadline = Date.now() + 8000;
+	while (inserted.length < count && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	assert.equal(inserted.length, count, `expected ${count} transcribed turns, got ${JSON.stringify(inserted)}`);
+}
+
+it("transcribes each utterance when the speaker stops, with no Stop tap", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	installFakeMic();
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	let fetchCalls = 0;
+	const realFetch = globalThis.fetch;
+	Object.assign(globalThis, {
+		fetch: async () => {
+			fetchCalls += 1;
+			const text = `turn ${fetchCalls}`;
+			return { ok: true, status: 200, json: async () => ({ text }) };
+		},
+	});
+	try {
+		p.render(<HandsFreeControls {...controls(inserted)} />);
+		installFakeMic();
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Hands-free" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		// Two turns: speak (level up) then stop (level down) — each pause transcribes and inserts.
+		for (const expected of [1, 2]) {
+			FakeAnalyser.level = 40;
+			await new Promise((resolve) => setTimeout(resolve, 750));
+			FakeAnalyser.level = 0;
+			await untilInserted(inserted, expected);
+		}
+		assert.deepEqual(inserted, ["turn 1", "turn 2"]);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		FakeAnalyser.level = 0;
+		Object.assign(globalThis, { fetch: realFetch });
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	}
+});
+
 it("draws no Listen button on an answer foot while hands-free is off", async () => {
 	const p = await startPage(false);
 	p.render(<AutoReadFoot {...footProps()} />);

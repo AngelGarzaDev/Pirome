@@ -172,6 +172,77 @@ export function speechErrorText(what: "Transcription" | "Read-aloud", status: nu
 	return `${what} failed (status ${status}) — please try again.`;
 }
 
+export type VadEvent = "none" | "started" | "ended" | "discarded";
+
+/**
+ * Endpointing for turn-based dictation: fed a loudness level (RMS, 0..1) per roughly 100ms frame, it
+ * decides when an utterance has ended — enough speech, then a pause at least `silenceMs` — so the
+ * segment can be transcribed without a stop tap. A blip shorter than `minSpeechMs` is discarded, not
+ * ended, and a segment is capped at `maxSegmentMs` however long the speaking goes. Pure: no DOM, no
+ * timers of its own (the caller supplies each frame's duration).
+ */
+export type VadOptions = {
+	readonly threshold?: number;
+	readonly silenceMs?: number;
+	readonly minSpeechMs?: number;
+	readonly maxSegmentMs?: number;
+};
+
+export class VadSegmenter {
+	private active = false;
+	private speech = 0;
+	private silence = 0;
+	private total = 0;
+	private readonly opts: VadOptions;
+
+	constructor(opts: VadOptions = {}) {
+		this.opts = opts;
+	}
+
+	/** Whether speech has been detected in the segment currently being captured. */
+	get speaking(): boolean {
+		return this.active;
+	}
+
+	reset(): void {
+		this.active = false;
+		this.speech = 0;
+		this.silence = 0;
+		this.total = 0;
+	}
+
+	feed(level: number, dtMs: number): VadEvent {
+		const threshold = this.opts.threshold ?? 0.02;
+		const dt = Math.max(0, dtMs);
+		if (!this.active) {
+			if (level <= threshold) return "none";
+			this.active = true;
+			this.speech = dt;
+			this.silence = 0;
+			this.total = dt;
+			return "started";
+		}
+		this.total += dt;
+		if (level > threshold) {
+			this.speech += dt;
+			this.silence = 0;
+		} else {
+			this.silence += dt;
+		}
+		const silenceMs = this.opts.silenceMs ?? 800;
+		if (this.silence >= silenceMs) {
+			const ended = this.speech >= (this.opts.minSpeechMs ?? 500);
+			this.reset();
+			return ended ? "ended" : "discarded";
+		}
+		if (this.total >= (this.opts.maxSegmentMs ?? 60000)) {
+			this.reset();
+			return "ended";
+		}
+		return "none";
+	}
+}
+
 const RECORDING_CANDIDATES = [
 	"audio/webm;codecs=opus",
 	"audio/webm",
