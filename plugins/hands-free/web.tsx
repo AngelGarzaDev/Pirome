@@ -52,9 +52,10 @@ function speechAuthHeaders(): Record<string, string> {
 }
 
 /**
- * Hands-free state: one posture for this browser (away from the screen is a device posture, not a chat's),
- * kept in browser storage and broadcast on the page so the toggle, the filter, and read-aloud agree.
- * Flipping it is a tap on the toggle — the control follows the person holding the device.
+ * Hands-free state: kept in browser storage and broadcast on the page so the toggle, the filter, and
+ * read-aloud agree. It belongs to the session it was turned on in: mounting another session's composer
+ * turns it off and forgets it (HandsFreeControls), so coming back starts off. Flipping it is a tap on
+ * the toggle — the control follows the person holding the device.
  */
 const MODE_KEY = "pirome.hands-free:on";
 const MODE_EVENT = "pirome-hands-free-mode";
@@ -92,11 +93,11 @@ function useHandsFree(): readonly [boolean, (on: boolean) => void] {
 }
 
 /**
- * Whether listening should resume when a composer mounts with hands-free already on: set when hands-free
- * is tapped on in this tab, cleared when tapped off, kept in tab storage so reloading the tab resumes too
- * (a fresh tab has none and mounts idle — the mic is never opened on a page load nobody asked for in it).
- * The composer remounts on every session switch (keyed by conversation), so without this the mode would
- * show on in the next session while nothing listens.
+ * Whether listening should resume when a composer remounts with hands-free already on within the same
+ * session (a tab reload, a replayed mount): set when hands-free is tapped on in this tab, cleared when
+ * tapped off or when another session mounts (navigation turns hands-free off for good, in
+ * HandsFreeControls), kept in tab storage so reloading the tab resumes too (a fresh tab has none and
+ * mounts idle — the mic is never opened on a page load nobody asked for in it).
  */
 const RESUME_KEY = "pirome.hands-free:resume-listening";
 let resumeFallback = false;
@@ -115,12 +116,18 @@ function writeResume(on: boolean): void {
 		if (on) sessionStorage.setItem(RESUME_KEY, "on");
 		else sessionStorage.removeItem(RESUME_KEY);
 	} catch {
-		// Tab storage blocked: the in-memory flag still covers session switches in this page.
+		// Tab storage blocked: the in-memory flag still covers remounts in this page.
 	}
 }
 
 /** The one DictateButton in this page currently holding the mic, if any: a second pane resuming must not open a second. */
 let micOwner: object | null = null;
+
+/**
+ * The conversation whose composer last mounted with hands-free controls, this page's life: mounting for
+ * a different one is a navigation, and hands-free belongs to the session it was turned on in.
+ */
+let lastConversationKey: string | null = null;
 
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
@@ -134,17 +141,26 @@ function readAloudActive(): boolean {
 
 /** The composer's hands-free controls (exported for page tests): the toggle beside Send, and — only while
  * hands-free is on — Dictate. Turning it on starts listening in the same tap (DictateButton's autoStart).
- * No in-between: off is fully manual typing, on is the full voice posture. The filter this chat shows
- * while on is driven here (its effect), restored when it goes off or unmounts. */
+ * No in-between: off is fully manual typing, on is the full voice posture. It is scoped to this
+ * session: navigating to another turns it off and forgets it, so coming back starts off. The filter
+ * this chat shows while on is driven here (its effect), restored when it goes off or unmounts. */
 export function HandsFreeControls(props: ComposerButtonProps) {
 	const { where } = props;
 	const [on, setOn] = useHandsFree();
 	// Listening starts on the tap that turns hands-free on, in this composer instance only: a tap in
-	// one pane never opens the mic in another already-mounted pane. A composer mounting later (a
-	// session switch remounts it, a tab reload remounts it) with resume on — hands-free was tapped on
-	// in this tab — begins listening again instead of sitting idle under an "on" button.
+	// one pane never opens the mic in another already-mounted pane. A composer remounting later in
+	// the same session (a tab reload, a replayed mount) with resume on — hands-free was tapped on in
+	// this tab — begins listening again instead of sitting idle under an "on" button.
 	const [listenOnActivate, setListenOnActivate] = useState<boolean>(() => readResume());
 	const conversation = where.conversation === undefined ? null : String(where.conversation);
+	const conversationKey = conversation ?? "";
+	useEffect(() => {
+		if (lastConversationKey !== null && lastConversationKey !== conversationKey) {
+			writeResume(false);
+			setOn(false);
+		}
+		lastConversationKey = conversationKey;
+	}, [conversationKey, setOn]);
 	useEffect(() => {
 		if (conversation === null) return;
 		applyHandsFreeTo(document, conversation, on);
@@ -515,7 +531,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 	};
 
 	// Listening begins here, on mount, when autoStart: the tap that turned hands-free on in this
-	// composer, or a mount resuming it in this tab after a session switch or reload. A fresh tab
+	// composer, or a mount resuming it in this tab after a remount in the same session. A fresh tab
 	// loading with hands-free remembered on mounts idle, until Dictate is tapped.
 	const startRef = useRef(start);
 	startRef.current = start;
@@ -669,11 +685,15 @@ export function AutoReadFoot(props: AnswerFootProps) {
 
 	const playRef = useRef(play);
 	playRef.current = play;
-	const wasArrived = useRef(props.arrived);
+	// The foot mounts only once the answer is finished and revealed, with `arrived` already true for an
+	// answer written in while shown — there is no false-to-true transition to watch. So the first pass
+	// decides: an answer that arrives into a session already hands-free is read once, here; one that
+	// was already on screen when hands-free turns on is not read (every such foot would speak at once).
+	const startedRef = useRef(false);
 	useEffect(() => {
-		const became = props.arrived && !wasArrived.current;
-		wasArrived.current = props.arrived;
-		if (!handsFree || !became || chunks.length === 0 || READ_ALOUD.has(props.answer.key)) return;
+		if (startedRef.current) return;
+		startedRef.current = true;
+		if (!handsFree || !props.arrived || chunks.length === 0 || READ_ALOUD.has(props.answer.key)) return;
 		READ_ALOUD.add(props.answer.key);
 		void playRef.current();
 	}, [handsFree, props.arrived, props.answer.key, chunks.length]);

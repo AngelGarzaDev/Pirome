@@ -25,9 +25,9 @@ per-answer Listen buttons — is gone.
   automatic read-aloud while hands-free is on is the only way replies are
   spoken. Tap hands-free off and the full transcript comes back, listening
   stops, and any reply being read aloud stops. The choice is remembered in
-  this browser, for every chat. Switching chats keeps listening (the new
-  session's composer resumes the mic in the same tab, and reloading the tab
-  does too); only a fresh tab waits for a tap on Dictate before it listens.
+  this browser for this session only: navigating to another session turns
+  hands-free off and forgets it, so coming back starts off. Reloading the
+  tab in the same session resumes it; a fresh tab waits for a tap on Dictate.
 - **Dictate** — while hands-free is on, a Dictate button sits beside the
   toggle: it reads **Stop** while listening. Listening starts on the
   hands-free tap itself. A detector in the page watches the loudness: when
@@ -77,8 +77,9 @@ set up speech services first.
 - Limits: a dictated clip can be at most 25 MB, and replies are read aloud
   in chunks of at most 800 characters (code blocks are read as the word
   "code").
-- Hands-free is a posture, not a chat setting: it is remembered in this
-  browser across chats, and flipping it is a tap on the toggle beside Send.
+- Hands-free belongs to the session it was turned on in: navigating to
+  another session turns it off and forgets it (coming back starts off), and
+  flipping it is a tap on the toggle beside Send.
 - Approvals are never voice-granted. A noisy street cannot approve a push;
   only a person's tap on the large Approve/Deny buttons can.
 - Only signed-in people can dictate or hear replies read aloud. Turning this
