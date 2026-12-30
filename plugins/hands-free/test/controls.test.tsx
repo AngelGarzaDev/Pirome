@@ -5,6 +5,7 @@
 // counted by the test; nothing is transcribed or spoken here.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
+import { Composer } from "@earendil-works/elanor-react";
 import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
@@ -285,8 +286,18 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 			return { ok: true, status: 200, json: async () => ({ text }) };
 		},
 	});
+	let submits = 0;
 	try {
-		p.render(<HandsFreeControls {...controls(inserted)} />);
+		p.render(
+			<Composer.Root
+				toText={() => ""}
+				onSubmit={() => {
+					submits += 1;
+				}}
+			>
+				<HandsFreeControls {...controls(inserted)} />
+			</Composer.Root>,
+		);
 		installFakeMic();
 		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 		await p.screen.findByRole("button", { name: "Hands-free" });
@@ -302,6 +313,7 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 			await untilInserted(inserted, expected);
 		}
 		assert.deepEqual(inserted, ["turn 1", "turn 2"]);
+		assert.equal(submits, 2, "each detected turn was sent to the agent");
 		// Every segment sent must begin with its recorder's first slice — the container header.
 		assert.equal(bodies.length, 2);
 		assert.ok(

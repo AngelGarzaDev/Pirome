@@ -130,9 +130,10 @@ async function transcribe(
 			`hands-free: API key environment variable ${settings.apiKeyRef} is not set`,
 		);
 	}
+	const contentType = requestContentType(request);
 	let built: ReturnType<typeof buildTranscribeRequest>;
 	try {
-		built = buildTranscribeRequest(settings, audio, requestContentType(request), key);
+		built = buildTranscribeRequest(settings, audio, contentType, key);
 	} catch (error) {
 		return fail(
 			500,
@@ -168,10 +169,11 @@ async function transcribe(
 	}
 	if (!res.ok) {
 		const excerpt = upstreamErrorText(await res.text().catch(() => ""));
+		const head = [...audio.subarray(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 		return fail(
 			502,
 			`The speech-to-text service answered ${res.status}${excerpt ? `: ${excerpt}` : ""}.`,
-			`hands-free: transcription service answered ${res.status}${excerpt ? ` (${excerpt})` : ""}`,
+			`hands-free: transcription service answered ${res.status}${excerpt ? ` (${excerpt})` : ""} (audio ${audio.length} bytes, ${contentType}, head ${head})`,
 		);
 	}
 	let json: { text?: unknown };
