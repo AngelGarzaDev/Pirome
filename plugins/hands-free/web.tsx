@@ -1,12 +1,17 @@
-import { Composer } from "@earendil-works/elanor-react";
+import { Button, Composer } from "@earendil-works/elanor-react";
 import { defineFacet, PAGE_SIGN_IN_STORAGE, SIGN_IN_STORAGE, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	Components,
 	componentOf,
+	ErrorLine,
 	ForumIcon,
+	InputRow,
+	RowList,
+	RowNote,
 	type ThingSettingsProps,
 	thingPage,
 	useAction,
+	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import {
 	AnswerFoot,
@@ -16,24 +21,22 @@ import {
 	type EntryRendererProps,
 	entryRenderer,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DictatedTurn, SpeechKind } from "./contract.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DictatedTurn, HANDS_FREE_MODE_EVENT, HANDS_FREE_MODE_KEY, SpeechKind } from "./contract.ts";
 import { applyHandsFreeTo } from "./filter.ts";
 import styles from "./hands-free.module.css";
 import { messages } from "./messages.ts";
-import { handsFreePlugin } from "./plugin.ts";
 import {
 	cleanSettings,
 	DEFAULT_SETTINGS,
-	isOverconstrainedError,
-	microphoneConstraintAttempts,
 	newNoteRequestId,
-	pickRecordingMime,
+	SettingsProblem,
 	type SpeechSettingsValue,
 	speechChunks,
-	speechErrorText,
-	VadSegmenter,
-} from "./speech-client.ts";
+	speechErrorMessage,
+} from "./own.ts";
+import { handsFreePlugin } from "./plugin.ts";
+import { isOverconstrainedError, microphoneConstraintAttempts, pickRecordingMime, VadSegmenter } from "./vad.ts";
 
 const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
 
@@ -62,8 +65,9 @@ function speechAuthHeaders(): Record<string, string> {
  * turns it off and forgets it (HandsFreeControls), so coming back starts off. Flipping it is a tap on
  * the toggle — the control follows the person holding the device.
  */
-const MODE_KEY = "pirome.hands-free:on";
-const MODE_EVENT = "pirome-hands-free-mode";
+// The persisted strings live in contract.ts (GitHub's buttons read the same key/event); aliases keep the uses short.
+const MODE_KEY = HANDS_FREE_MODE_KEY;
+const MODE_EVENT = HANDS_FREE_MODE_EVENT;
 
 function readMode(): boolean {
 	try {
@@ -158,6 +162,9 @@ function writeOwner(session: string | null): void {
 /** The session whose composer last mounted with hands-free controls, this page's life. */
 let lastSessionKey: string | null = null;
 
+/** Panes filtering one conversation right now: rows restore only when the last pane leaves (two panes can share a chat). */
+const filterMounts = new Map<string, number>();
+
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
 
@@ -175,6 +182,7 @@ function readAloudActive(): boolean {
  * this chat shows while on is driven here (its effect), restored when it goes off or unmounts. */
 export function HandsFreeControls(props: ComposerButtonProps) {
 	const { where } = props;
+	const { t } = useMessages(messages);
 	const [on, setOn] = useHandsFree();
 	// Listening starts on the tap that turns hands-free on, in this composer instance only: a tap in
 	// one pane never opens the mic in another already-mounted pane. A composer remounting later in
@@ -204,14 +212,18 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 	}, [sessionKey, on, setOn]);
 	useEffect(() => {
 		if (conversation === null) return;
-		applyHandsFreeTo(document, conversation, on);
-		let queued = false;
+		if (!on) {
+			applyHandsFreeTo(document, conversation, false);
+			return;
+		}
+		filterMounts.set(conversation, (filterMounts.get(conversation) ?? 0) + 1);
+		applyHandsFreeTo(document, conversation, true);
+		let frame = 0;
 		const reapply = () => {
-			if (queued) return;
-			queued = true;
-			requestAnimationFrame(() => {
-				queued = false;
-				applyHandsFreeTo(document, conversation, on);
+			if (frame !== 0) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				applyHandsFreeTo(document, conversation, true);
 			});
 		};
 		const observer = new MutationObserver(reapply);
@@ -225,7 +237,14 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 		}
 		return () => {
 			observer.disconnect();
-			applyHandsFreeTo(document, conversation, false);
+			if (frame !== 0) cancelAnimationFrame(frame);
+			const left = (filterMounts.get(conversation) ?? 1) - 1;
+			if (left <= 0) {
+				filterMounts.delete(conversation);
+				applyHandsFreeTo(document, conversation, false);
+			} else {
+				filterMounts.set(conversation, left);
+			}
 		};
 	}, [conversation, on]);
 	return (
@@ -248,13 +267,29 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 					setOn(next);
 				}}
 			>
-				{on ? "Hands-free on" : "Hands-free"}
+				{on ? t("modeOn") : t("modeOff")}
 			</button>
 		</span>
 	);
 }
 
-function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { autoStart?: boolean }) {
+/**
+ * DictateButton as the composer mounts it: sending a finished turn is the composer's own submit (parts
+ * are offered insert/focus only), reached through its context — the hook only a composer gives, called
+ * unconditionally here; the listening itself is `DictateButtonInner`'s.
+ */
+function DictateButton(props: ComposerButtonProps & { autoStart?: boolean }) {
+	const actions = Composer.useActions();
+	return <DictateButtonInner {...props} submitTurn={() => actions.submit()} />;
+}
+
+function DictateButtonInner({
+	where,
+	insert,
+	autoStart,
+	submitTurn,
+}: ComposerButtonProps & { autoStart?: boolean; readonly submitTurn: () => void }) {
+	const { t } = useMessages(messages);
 	const [state, setState] = useState<"idle" | "starting" | "listening">("idle");
 	const [error, setError] = useState<string | null>(null);
 	const recorderRef = useRef<MediaRecorder | null>(null);
@@ -271,18 +306,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 	const taintedRef = useRef(false);
 	const lastChunkAtRef = useRef(0);
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
-
-	// Sending a finished turn is the composer's own submit (parts are offered insert/focus only):
-	// reached through its context when inside a composer, absent in stand-ins and other hosts,
-	// where a turn then just inserts, as a manually stopped segment always does.
-	let submitTurn: (() => void) | null = null;
-	try {
-		// biome-ignore lint/correctness/useHookAtTopLevel: called unconditionally on every render, in the same order; the try only absorbs the throw outside a Composer.Root.
-		const actions = Composer.useActions();
-		submitTurn = () => actions.submit();
-	} catch {
-		submitTurn = null;
-	}
+	const fetchRef = useRef<AbortController | null>(null);
 
 	const releaseMic = useCallback(() => {
 		if (micOwner === micTokenRef.current) micOwner = null;
@@ -338,25 +362,34 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 
 	const transcribeSegment = async (blob: Blob, sendTurn: boolean) => {
 		if (blob.size === 0) {
-			if (!cancelledRef.current) setError("No audio was recorded.");
+			if (!cancelledRef.current) setError(t("noAudio"));
 			return;
 		}
 		try {
+			// One fetch in flight at a time (the queue serializes segments): aborted on unmount, so a hung
+			// transcription stops suppressing dictation instead of running to the server's timeout. The
+			// dictated-turn send below is deliberately not aborted: once the server has the turn, it lands
+			// whether or not this page is still here.
+			const controller = new AbortController();
+			fetchRef.current = controller;
 			const res = await fetch(handsFreePlugin.route("transcribe"), {
 				method: "POST",
 				headers: speechAuthHeaders(),
 				body: blob,
+				signal: controller.signal,
 			});
+			if (fetchRef.current === controller) fetchRef.current = null;
 			if (cancelledRef.current) return;
 			if (!res.ok) {
 				const detail = await res.text().catch(() => "");
 				if (cancelledRef.current) return;
-				setError(speechErrorText("Transcription", res.status, detail));
+				setError(messages.render(speechErrorMessage("Transcription", res.status, detail)));
 			} else {
 				const data = (await res.json()) as { text?: unknown };
 				const text = typeof data.text === "string" ? data.text : "";
 				if (cancelledRef.current) return;
 				if (text) {
+					setError(null);
 					if (sendTurn && where.session) {
 						// A detector-ended turn goes as its own input (the server appends the note). If the
 						// send did not land, the text waits in the composer for a manual send instead.
@@ -364,13 +397,13 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 						if (!sent && !cancelledRef.current) insert(text);
 					} else {
 						insert(text);
-						if (sendTurn) submitTurn?.();
+						if (sendTurn) submitTurn();
 					}
 				}
 			}
 		} catch {
 			if (!cancelledRef.current) {
-				setError("Transcription failed — Pi Roam could not be reached. Please try again.");
+				setError(t("transcribeUnreachable"));
 			}
 		}
 	};
@@ -427,7 +460,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 				taintedRef.current = false;
 				vadRef.current.reset();
 				if (!beginSegment() && loopRef.current) {
-					setError("Recording failed — please try again.");
+					setError(t("recordingFailed"));
 					teardown();
 				}
 				return;
@@ -448,7 +481,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 			if (kind === "discarded") {
 				// A blip: shed the whole recorder (the next segment's header stays intact) and keep listening.
 				if (!beginSegment() && loopRef.current) {
-					setError("Recording failed — please try again.");
+					setError(t("recordingFailed"));
 					teardown();
 				}
 				return;
@@ -456,7 +489,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 			if (kind !== "ended") {
 				// Still idle after this slice a few seconds in: rotate so silence never piles up.
 				if (!wasSpeaking && !vad.speaking && chunksRef.current.length > 30 && !beginSegment() && loopRef.current) {
-					setError("Recording failed — please try again.");
+					setError(t("recordingFailed"));
 					teardown();
 				}
 				return;
@@ -466,7 +499,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 			if (recorder.state !== "inactive") recorder.stop();
 			enqueueSegment(blob, true);
 			if (loopRef.current && !cancelledRef.current && !beginSegment()) {
-				setError("Recording failed — please try again.");
+				setError(t("recordingFailed"));
 				teardown();
 			}
 		};
@@ -474,7 +507,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 			if (recorderRef.current !== recorder) return;
 			recorderRef.current = null;
 			chunksRef.current = [];
-			if (!cancelledRef.current) setError("Recording failed — please try again.");
+			if (!cancelledRef.current) setError(t("recordingFailed"));
 			teardown();
 		};
 		recorder.onstop = () => {
@@ -488,7 +521,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 			recorderRef.current = null;
 			teardown();
 			// With a detector, a manually stopped silence is nothing to transcribe; without one
-			// (a browser with no AudioContext) whatever was recorded goes as it always did.
+			// (a browser with no AudioContext) whatever was recorded goes to transcription.
 			if (hasDetector && !hadSpeech) return;
 			enqueueSegment(blob, false);
 		};
@@ -517,13 +550,13 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 		setError(null);
 		cancelledRef.current = false;
 		if (!navigator.mediaDevices?.getUserMedia) {
-			setError("Microphone needs a secure page (localhost or https) in a browser that allows the mic.");
+			setError(t("micSecure"));
 			return;
 		}
 		// One mic in the page: a resumed pane arriving while another already listens says so instead of
 		// opening a second stream. Claimed here, given back by whichever exit does not reach listening.
 		if (micOwner !== null && micOwner !== micTokenRef.current) {
-			setError("Hands-free is already listening in another pane.");
+			setError(t("micOtherPane"));
 			setState("idle");
 			return;
 		}
@@ -551,7 +584,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 				}
 				if (!isOverconstrainedError(error)) {
 					releaseIfMine();
-					setError("Microphone access was refused.");
+					setError(t("micRefused"));
 					setState("idle");
 					return;
 				}
@@ -559,7 +592,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 		}
 		if (stream === undefined) {
 			releaseIfMine();
-			setError("Microphone access was refused.");
+			setError(t("micRefused"));
 			setState("idle");
 			return;
 		}
@@ -583,14 +616,15 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 			stream.getTracks().forEach((track) => {
 				track.stop();
 			});
-			setError("This browser cannot record audio.");
+			setError(t("noRecorder"));
 			setState("idle");
 			return;
 		}
 		streamRef.current = stream;
 		// The detector: loudness from an analyser on the same stream. Unavailable (no AudioContext)
-		// just means the manual Stop ends segments, as before.
+		// just means the manual Stop ends segments.
 		try {
+			// Cast: the vendor-prefixed constructor is not in the standard lib types.
 			const AC =
 				(
 					globalThis as {
@@ -614,7 +648,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 		vadRef.current.reset();
 		loopRef.current = true;
 		if (!beginSegment()) {
-			setError("Recording failed — please try again.");
+			setError(t("recordingFailed"));
 			teardown();
 			return;
 		}
@@ -636,7 +670,9 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 	// composer, or a mount resuming it in this tab after a remount in the same session. A fresh tab
 	// loading with hands-free remembered on mounts idle, until Dictate is tapped.
 	const startRef = useRef(start);
-	startRef.current = start;
+	useLayoutEffect(() => {
+		startRef.current = start;
+	});
 	useEffect(() => {
 		if (!autoStart) return;
 		void startRef.current();
@@ -645,6 +681,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 	useEffect(() => {
 		return () => {
 			cancelledRef.current = true;
+			fetchRef.current?.abort();
 			loopRef.current = false;
 			releaseMic();
 			const recorder = recorderRef.current;
@@ -660,7 +697,7 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
 		};
 	}, [releaseMic, stopStream]);
 
-	const label = state === "listening" ? "Stop" : state === "starting" ? "Starting…" : "Dictate";
+	const label = state === "listening" ? t("stop") : state === "starting" ? t("starting") : t("dictate");
 
 	return (
 		<span className={styles.wrap}>
@@ -690,10 +727,11 @@ function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { aut
  * What a finished answer gets from hands-free (exported for page tests): the built-in foot, unchanged,
  * and no button of its own — there is no per-answer Listen button in either mode. An answer that
  * arrives while hands-free is on is read aloud automatically, once, in chunks; leaving hands-free
- * stops a reply in progress, which is the stop a Listen button used to give by hand.
+ * stops a reply in progress.
  */
 export function AutoReadFoot(props: AnswerFootProps) {
 	const [handsFree] = useHandsFree();
+	const { t } = useMessages(messages);
 	const { BuiltIn, answer } = props;
 	const chunks = useMemo(() => speechChunks(answer.markdown), [answer.markdown]);
 	const [error, setError] = useState<string | null>(null);
@@ -702,6 +740,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	const urlsRef = useRef<string[]>([]);
 	const generationRef = useRef(0);
 	const pendingRef = useRef<{ resolve: () => void } | null>(null);
+	const fetchRef = useRef<AbortController | null>(null);
 
 	const revokeAll = () => {
 		for (const url of urlsRef.current) URL.revokeObjectURL(url);
@@ -711,6 +750,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	const stop = () => {
 		READ_ALOUD.add(props.answer.key);
 		cancelledRef.current = true;
+		fetchRef.current?.abort();
 		generationRef.current += 1;
 		pendingRef.current?.resolve();
 		pendingRef.current = null;
@@ -730,16 +770,20 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		try {
 			for (const chunk of chunks) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
+				const controller = new AbortController();
+				fetchRef.current = controller;
 				const res = await fetch(handsFreePlugin.route("speak"), {
 					method: "POST",
 					headers: { "Content-Type": "application/json", ...speechAuthHeaders() },
 					body: JSON.stringify({ text: chunk }),
+					signal: controller.signal,
 				});
+				if (fetchRef.current === controller) fetchRef.current = null;
 				if (cancelledRef.current || generationRef.current !== generation) break;
 				if (!res.ok) {
 					const detail = await res.text().catch(() => "");
 					if (cancelledRef.current || generationRef.current !== generation) break;
-					setError(speechErrorText("Read-aloud", res.status, detail));
+					setError(messages.render(speechErrorMessage("Read-aloud", res.status, detail)));
 					break;
 				}
 				const blob = await res.blob();
@@ -762,7 +806,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 			}
 		} catch {
 			if (!cancelledRef.current && generationRef.current === generation) {
-				setError("Read-aloud failed — please try again.");
+				setError(t("readAloudUnreachable"));
 			}
 		} finally {
 			readAloudCount = Math.max(0, readAloudCount - 1);
@@ -775,6 +819,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	useEffect(() => {
 		return () => {
 			cancelledRef.current = true;
+			fetchRef.current?.abort();
 			generationRef.current += 1;
 			pendingRef.current?.resolve();
 			pendingRef.current = null;
@@ -786,7 +831,9 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	}, []);
 
 	const playRef = useRef(play);
-	playRef.current = play;
+	useLayoutEffect(() => {
+		playRef.current = play;
+	});
 	// The foot mounts only once the answer is finished and revealed, with `arrived` already true for an
 	// answer written in while shown — there is no false-to-true transition to watch. So the first pass
 	// decides: an answer that arrives into a session already hands-free is read once, here; one that
@@ -801,7 +848,9 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	}, [handsFree, props.arrived, props.answer.key, chunks.length]);
 
 	const stopRef = useRef(stop);
-	stopRef.current = stop;
+	useLayoutEffect(() => {
+		stopRef.current = stop;
+	});
 	useEffect(() => {
 		if (!handsFree) stopRef.current();
 	}, [handsFree]);
@@ -834,6 +883,7 @@ function DictatedTurnBody({ entry }: EntryRendererProps<{ text: string; at: numb
 function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof SpeechKind, typeof SETTINGS_READ>) {
 	const action = useAction(held);
 	const manage = held.can.manage;
+	const { t } = useMessages(messages);
 	const [local, setLocal] = useState<SpeechSettingsValue>(() => ({
 		...DEFAULT_SETTINGS,
 		...held.data,
@@ -841,19 +891,28 @@ function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof Speech
 	const [localError, setLocalError] = useState<string | null>(null);
 
 	if (manage === undefined) {
-		return <p className={styles.help}>Only people with the Manage tick on Speech can change these settings.</p>;
+		return <RowNote>{t("manageOnly")}</RowNote>;
 	}
 
-	const update = (field: keyof SpeechSettingsValue) => (event: { target: { value: string } }) => {
-		setLocal((prev) => ({ ...prev, [field]: event.target.value }));
+	const update = (field: keyof SpeechSettingsValue) => (value: string) => {
+		setLocal((prev) => ({ ...prev, [field]: value }));
 	};
 
 	const save = () => {
 		let clean: SpeechSettingsValue;
 		try {
 			clean = cleanSettings(local);
-		} catch (e) {
-			setLocalError(e instanceof Error ? e.message : String(e));
+		} catch (error) {
+			// The form shows the catalog words for the field the problem belongs to.
+			if (error instanceof SettingsProblem) {
+				setLocalError(
+					error.field === "apiKeyRef"
+						? t("badKeyRef")
+						: t("badUrl", t(error.field === "sttUrl" ? "sttUrlLabel" : "ttsUrlLabel")),
+				);
+			} else {
+				setLocalError(error instanceof Error ? error.message : String(error));
+			}
 			return;
 		}
 		setLocalError(null);
@@ -864,67 +923,42 @@ function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof Speech
 
 	return (
 		<form
-			className={styles.form}
 			onSubmit={(event) => {
 				event.preventDefault();
 				save();
 			}}
 		>
-			<label className={styles.field}>
-				Speech-to-text URL
-				<input
-					type="text"
-					value={local.sttUrl}
-					onChange={update("sttUrl")}
-					placeholder="https://api.openai.com/v1"
-				/>
-			</label>
-			<label className={styles.field}>
-				Speech-to-text model
-				<input type="text" value={local.sttModel} onChange={update("sttModel")} />
-			</label>
-			<label className={styles.field}>
-				Text-to-speech URL
-				<input
-					type="text"
-					value={local.ttsUrl}
-					onChange={update("ttsUrl")}
-					placeholder="https://api.openai.com/v1"
-				/>
-			</label>
-			<label className={styles.field}>
-				Text-to-speech model
-				<input type="text" value={local.ttsModel} onChange={update("ttsModel")} />
-			</label>
-			<label className={styles.field}>
-				Text-to-speech voice
-				<input type="text" value={local.ttsVoice} onChange={update("ttsVoice")} />
-			</label>
-			<label className={styles.field}>
-				API key environment reference
-				<input
-					type="text"
-					value={local.apiKeyRef}
-					onChange={update("apiKeyRef")}
-					placeholder="$MY_SPEECH_KEY"
-					spellCheck={false}
-					autoComplete="off"
-				/>
-			</label>
-			<p className={styles.help}>
-				Services must speak the OpenAI-compatible speech APIs (/audio/transcriptions and /audio/speech). For the
-				key, enter only an environment reference like $MY_SPEECH_KEY — set that variable on the machine running Pi
-				Roam; the key itself is never stored here. A key sent to an http:// service URL travels in plain text on
-				your network — use https:// service URLs.
-			</p>
-			<button type="submit" className={styles.button} disabled={readOnly || action.pending}>
-				Save speech settings
-			</button>
-			{error ? (
-				<p role="alert" className={styles.error}>
-					{error}
-				</p>
-			) : null}
+			<div inert={readOnly || undefined}>
+				<RowList>
+					<InputRow
+						label={t("sttUrlLabel")}
+						onChange={update("sttUrl")}
+						placeholder="https://api.openai.com/v1"
+						value={local.sttUrl}
+					/>
+					<InputRow label={t("sttModelLabel")} onChange={update("sttModel")} value={local.sttModel} />
+					<InputRow
+						label={t("ttsUrlLabel")}
+						onChange={update("ttsUrl")}
+						placeholder="https://api.openai.com/v1"
+						value={local.ttsUrl}
+					/>
+					<InputRow label={t("ttsModelLabel")} onChange={update("ttsModel")} value={local.ttsModel} />
+					<InputRow label={t("ttsVoiceLabel")} onChange={update("ttsVoice")} value={local.ttsVoice} />
+					<InputRow
+						label={t("apiKeyRefLabel")}
+						onChange={update("apiKeyRef")}
+						placeholder="$MY_SPEECH_KEY"
+						secret
+						value={local.apiKeyRef}
+					/>
+				</RowList>
+			</div>
+			<RowNote>{t("settingsHelp")}</RowNote>
+			<Button disabled={readOnly || action.pending} pending={action.pending} type="submit">
+				{t("saveSettings")}
+			</Button>
+			<ErrorLine text={error ?? undefined} />
 		</form>
 	);
 }

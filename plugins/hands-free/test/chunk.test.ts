@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chunkText, speechChunks, stripMarkdownForSpeech } from "../speech-client.ts";
+import { chunkText, speechChunks, stripMarkdownForSpeech } from "../own.ts";
 
 describe("speech text preparation", () => {
 	it("keeps link text and drops the URL", () => {
