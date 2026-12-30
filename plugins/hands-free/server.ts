@@ -348,6 +348,13 @@ export default defineFacet((host) => {
 		});
 	});
 
+	// Read-aloud plays the speak route's bytes from a blob URL in the page, which the baseline CSP's
+	// media-src blocks (in Firefox, `media-src 'self'` does not cover blob:): a blob URL holds bytes the
+	// page itself fetched, as the Files viewer's pictures do under its img-src blob: (files' page-media).
+	contribute(host, handsFreePlugin.id("page-media"), (self) =>
+		self.contribute(Http, { csp: { "media-src": ["blob:"] } }),
+	);
+
 	contribute(host, handsFreePlugin.id("speak"), (self) => {
 		const speech = self.get(VoiceStore, {});
 		self.contribute(Http, {

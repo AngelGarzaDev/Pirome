@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- Read-aloud audio fetched fine but would not play: the page CSP's `media-src` blocked the blob URL
+  the fetched bytes play from (Firefox rejects it with NotSupportedError). The plugin now contributes
+  `media-src blob:` to the page CSP, as the Files viewer does for its pictures.
 - Replies were never read aloud: the answer foot mounts only once an answer is finished, with
   `arrived` already true, so watching for its false-to-true transition never fired. A foot mounting
   into an already hands-free session now reads its just-arrived answer once; historical answers and

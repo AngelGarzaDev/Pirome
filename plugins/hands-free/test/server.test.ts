@@ -160,6 +160,15 @@ it("answers that the service cannot be reached when it is down", async () => {
 	assert.match(await res.text(), /Could not reach the speech-to-text service/);
 });
 
+it("lets the page play read-aloud audio from blob URLs", async () => {
+	const res = await fetch(`http://127.0.0.1:${t.port}/`, {
+		headers: { Authorization: `Bearer ${token}` },
+		redirect: "manual",
+	});
+	const policy = res.headers.get("content-security-policy") ?? "";
+	assert.match(policy, /media-src[^;]*blob:/, `page CSP allows blob: media (got: ${policy.slice(0, 200)})`);
+});
+
 it("speaks through the configured service, and names its error when refused", async () => {
 	const ok = await postSpeak();
 	assert.equal(ok.status, 200);
