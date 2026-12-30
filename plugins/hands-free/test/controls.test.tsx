@@ -311,10 +311,10 @@ it("sends the page's sign-in token on the transcription fetch, and inserts the t
 	// A plain fetch carries no sign-in and admission answers 401 before the route runs: the token must ride.
 	assert.equal(seenHeaders?.Authorization, "Bearer test-token");
 	assert.deepEqual(inserted, ["hello from fetch"]);
-	// A manually stopped segment only inserts — no turn was submitted, so no turn note goes to the agent.
+	// A manually stopped segment only inserts — it is not sent as its own input, so no such send goes out.
 	assert.ok(
-		seenUrls.every((url) => !url.includes("turn-note")),
-		`unexpected turn note: ${JSON.stringify(seenUrls)}`,
+		seenUrls.every((url) => !url.includes("dictate-turn")),
+		`unexpected dictated-turn send: ${JSON.stringify(seenUrls)}`,
 	);
 	assert.deepEqual(p.errors, []);
 });
@@ -391,10 +391,17 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 	let fetchCalls = 0;
 	const bodies: string[] = [];
+	const sentTexts: string[] = [];
 	const realFetch = globalThis.fetch;
 	Object.assign(globalThis, {
-		fetch: async (_url: unknown, init?: { body?: Blob }) => {
-			bodies.push(init?.body ? await init.body.text() : "");
+		fetch: async (url: unknown, init?: { body?: Blob | string }) => {
+			// A detector-ended turn is sent as its own input through the server, not inserted/submitted.
+			if (String(url).includes("dictate-turn")) {
+				const parsed = JSON.parse(String(init?.body ?? "")) as { text?: unknown };
+				sentTexts.push(typeof parsed.text === "string" ? parsed.text : "");
+				return { ok: true, status: 200, json: async () => ({ sent: true }) };
+			}
+			bodies.push(init?.body instanceof Blob ? await init.body.text() : "");
 			fetchCalls += 1;
 			const text = `turn ${fetchCalls}`;
 			return { ok: true, status: 200, json: async () => ({ text }) };
@@ -419,15 +426,16 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 		await p.screen.findByRole("button", { name: "Stop" });
 		// Sit silent a while first: idle rotation must shed recorders without ever trimming a header.
 		await new Promise((resolve) => setTimeout(resolve, 1500));
-		// Two turns: speak (level up) then stop (level down) — each pause transcribes and inserts.
+		// Two turns: speak (level up) then stop (level down) — each pause transcribes and sends.
 		for (const expected of [1, 2]) {
 			FakeAnalyser.level = 40;
 			await new Promise((resolve) => setTimeout(resolve, 750));
 			FakeAnalyser.level = 0;
-			await untilInserted(inserted, expected);
+			await untilInserted(sentTexts, expected);
 		}
-		assert.deepEqual(inserted, ["turn 1", "turn 2"]);
-		assert.equal(submits, 2, "each detected turn was sent to the agent");
+		assert.deepEqual(sentTexts, ["turn 1", "turn 2"]);
+		assert.deepEqual(inserted, [], "detected turns are sent as their own input, never inserted");
+		assert.equal(submits, 0, "the composer submit is not used for a detected turn");
 		// Every segment sent must begin with its recorder's first slice — the container header.
 		assert.equal(bodies.length, 2);
 		assert.ok(
@@ -443,7 +451,7 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 	}
 });
 
-it("tells the agent the turn is hands-free after a dictated turn is submitted", async () => {
+it("sends a dictated turn as its own input naming its session, conversation and text", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
 	installFakeMic();
@@ -451,19 +459,19 @@ it("tells the agent the turn is hands-free after a dictated turn is submitted", 
 	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
 	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 	const realFetch = globalThis.fetch;
-	const notes: {
-		body: { session?: unknown; conversation?: unknown; requestId?: unknown };
+	const sent: {
+		body: { session?: unknown; conversation?: unknown; text?: unknown; requestId?: unknown };
 		headers?: Record<string, string>;
 	}[] = [];
 	let submits = 0;
 	Object.assign(globalThis, {
 		fetch: async (url: unknown, init?: { headers?: Record<string, string>; body?: unknown }) => {
-			if (String(url).includes("turn-note")) {
-				notes.push({
-					body: JSON.parse(String(init?.body ?? "")) as (typeof notes)[number]["body"],
+			if (String(url).includes("dictate-turn")) {
+				sent.push({
+					body: JSON.parse(String(init?.body ?? "")) as (typeof sent)[number]["body"],
 					headers: init?.headers,
 				});
-				return { ok: true, status: 200, json: async () => ({ placed: true }) };
+				return { ok: true, status: 200, json: async () => ({ sent: true }) };
 			}
 			return { ok: true, status: 200, json: async () => ({ text: "spoken turn" }) };
 		},
@@ -487,20 +495,69 @@ it("tells the agent the turn is hands-free after a dictated turn is submitted", 
 		FakeAnalyser.level = 40;
 		await new Promise((resolve) => setTimeout(resolve, 750));
 		FakeAnalyser.level = 0;
-		await untilInserted(inserted, 1);
-		const deadline = Date.now() + 5000;
-		while ((notes.length < 1 || submits < 1) && Date.now() < deadline) {
+		const deadline = Date.now() + 8000;
+		while (sent.length < 1 && Date.now() < deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 25));
 		}
+		// The turn went as its own input (the server appends the hands-free note to its text): the
+		// composer was neither inserted into nor submitted for it.
+		assert.equal(sent.length, 1);
+		assert.deepEqual(inserted, []);
+		assert.equal(submits, 0);
+		assert.equal(sent[0]?.body.session, "s1");
+		assert.equal(sent[0]?.body.conversation, "1");
+		assert.equal(sent[0]?.body.text, "spoken turn");
+		assert.ok(typeof sent[0]?.body.requestId === "string" && sent[0].body.requestId.length > 0);
+		assert.equal(sent[0]?.headers?.["Content-Type"], "application/json");
+		assert.deepEqual(p.errors, []);
+	} finally {
+		FakeAnalyser.level = 0;
+		Object.assign(globalThis, { fetch: realFetch });
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	}
+});
+
+it("inserts a dictated turn into the composer when sending it as its own input fails", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	installFakeMic();
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	const realFetch = globalThis.fetch;
+	Object.assign(globalThis, {
+		fetch: async (url: unknown) => {
+			if (String(url).includes("dictate-turn")) {
+				return { ok: false, status: 500, json: async () => ({}) };
+			}
+			return { ok: true, status: 200, json: async () => ({ text: "spoken turn" }) };
+		},
+	});
+	let submits = 0;
+	try {
+		p.render(
+			<Composer.Root
+				toText={() => ""}
+				onSubmit={() => {
+					submits += 1;
+				}}
+			>
+				<HandsFreeControls {...controls(inserted)} />
+			</Composer.Root>,
+		);
+		installFakeMic();
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Hands-free" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		FakeAnalyser.level = 0;
+		// The send failed, so the words wait in the composer (inserted, not submitted) for a manual send.
+		await untilInserted(inserted, 1);
 		assert.deepEqual(inserted, ["spoken turn"]);
-		assert.equal(submits, 1, "the dictated turn was submitted");
-		// The note naming this session and conversation, with its own request id, went to the agent
-		// right after that submit — the manual-stop path (no submit) sends none (see the token test).
-		assert.equal(notes.length, 1);
-		assert.equal(notes[0]?.body.session, "s1");
-		assert.equal(notes[0]?.body.conversation, "1");
-		assert.ok(typeof notes[0]?.body.requestId === "string" && notes[0].body.requestId.length > 0);
-		assert.equal(notes[0]?.headers?.["Content-Type"], "application/json");
+		assert.equal(submits, 0);
 		assert.deepEqual(p.errors, []);
 	} finally {
 		FakeAnalyser.level = 0;

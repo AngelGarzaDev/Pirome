@@ -33,6 +33,27 @@ describe("hands-free filter", () => {
 		);
 	});
 
+	it("keeps a dictated turn, drawn through the plugin's entry kind, as conversation", () => {
+		// A dictated turn is the person's own message drawn as a hands-free entry (no user marker):
+		// spoken turns stay visible while hands-free is on, like typed ones.
+		document.body.innerHTML =
+			'<section data-transcript="c1">' +
+			'<div data-row-key="d1"><div data-transcript-entry="pirome.hands-free.dictated-turn"><span>spoken words</span></div></div>' +
+			'<div data-row-key="m1"><div data-transcript-marker="compacted">summary</div></div>' +
+			"</section>";
+		const section = document.querySelector('section[data-transcript="c1"]') as Element;
+		const rows = Array.from(section.querySelectorAll("[data-row-key]"));
+		assert.deepEqual(
+			rows.map((row) => isConversationRow(row)),
+			[true, false],
+		);
+		applyHandsFree(section, true);
+		assert.deepEqual(
+			rows.map((row) => (row as HTMLElement).style.display !== "none"),
+			[true, false],
+		);
+	});
+
 	it("classifies a request card row as needing the person, not as conversation", () => {
 		const { section } = fixture();
 		const rows = Array.from(section.querySelectorAll("[data-row-key]"));

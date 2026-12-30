@@ -14,12 +14,12 @@ export const SpeechSettings = obj({
 });
 
 /**
- * A hands-free turn note in a transcript: the plugin's own input telling the agent this turn was
- * dictated in hands-free mode (its text is `HANDS_FREE_TURN_NOTE` in speech-client.ts). `at` is when
- * the server placed it. Data is typed by the kind and never checked at run time, so a changed shape
- * is a new entry kind.
+ * A dictated turn in a transcript: the person's own input, sent by the server with the hands-free
+ * note appended to its text (its text is `HANDS_FREE_TURN_NOTE` in speech-client.ts, never drawn).
+ * `text` is what the person said; `at` is when the server sent it. Data is typed by the kind and
+ * never checked at run time, so a changed shape is a new entry kind.
  */
-export const TurnNote = handsFreePlugin.entry<{ at: number }>("turn-note");
+export const DictatedTurn = handsFreePlugin.entry<{ text: string; at: number }>("dictated-turn");
 
 // One configuration thing holds the service settings. Its state mirrors the
 // settings so the settings page reads them as fields, and the manage tick

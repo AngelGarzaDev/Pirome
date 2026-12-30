@@ -169,8 +169,8 @@ it("lets the page play read-aloud audio from blob URLs", async () => {
 	assert.match(policy, /media-src[^;]*blob:/, `page CSP allows blob: media (got: ${policy.slice(0, 200)})`);
 });
 
-async function postTurnNote(body: unknown, signedIn = true): Promise<Response> {
-	return fetch(`http://127.0.0.1:${t.port}/x/pirome.hands-free/turn-note`, {
+async function postDictatedTurn(body: unknown, signedIn = true): Promise<Response> {
+	return fetch(`http://127.0.0.1:${t.port}/x/pirome.hands-free/dictate-turn`, {
 		method: "POST",
 		headers: {
 			...(signedIn ? { Authorization: `Bearer ${token}` } : {}),
@@ -180,23 +180,30 @@ async function postTurnNote(body: unknown, signedIn = true): Promise<Response> {
 	});
 }
 
-it("refuses a turn note without a sign-in, like dictation itself", async () => {
-	const res = await postTurnNote({ session: "s1", requestId: "r1" }, false);
+const DICTATED = { session: "s1", conversation: "1", text: "spoken words", requestId: "r1" };
+
+it("refuses a dictated turn without a sign-in, like dictation itself", async () => {
+	const res = await postDictatedTurn(DICTATED, false);
 	assert.equal(res.status, 401);
 });
 
-it("rejects a turn note missing its session or request id", async () => {
-	for (const body of [{ requestId: "r1" }, { session: "s1" }, { session: "", requestId: "r1" }]) {
-		const res = await postTurnNote(body);
+it("rejects a dictated turn missing its session, text or request id", async () => {
+	for (const body of [
+		{ text: "spoken words", requestId: "r1" },
+		{ session: "s1", requestId: "r1" },
+		{ session: "s1", text: "   ", requestId: "r1" },
+		{ session: "s1", text: "spoken words" },
+	]) {
+		const res = await postDictatedTurn(body);
 		assert.equal(res.status, 400, JSON.stringify(body));
 		assert.match(await res.text(), /could not be read/);
 	}
 });
 
-it("answers a turn note for a session that is not there with the reason", async () => {
-	const res = await postTurnNote({ session: "no-such-session", requestId: "r1" });
+it("answers a dictated turn for a session that is not there with the reason", async () => {
+	const res = await postDictatedTurn({ ...DICTATED, session: "no-such-session" });
 	assert.equal(res.status, 500);
-	assert.match(await res.text(), /could not tell the agent/);
+	assert.match(await res.text(), /could not send that turn/);
 });
 
 it("speaks through the configured service, and names its error when refused", async () => {

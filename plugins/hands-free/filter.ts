@@ -16,10 +16,17 @@
 // visible, so a glance shows the agent is working instead of a blank bottom while a long run runs. The same line
 // settled (its summary, no comet) hides again, like every other finished work row.
 
-/** Whether a row wrapper is conversation (a user or answer row, by the markers the transcript draws). */
+/**
+ * Whether a row wrapper is conversation (a user or answer row, by the markers the transcript draws).
+ * A dictated turn is the person's own message drawn through this plugin's entry kind (no user
+ * marker on a drawn input), so its entry kind counts as conversation too — your spoken turns stay
+ * visible while hands-free is on, like typed ones.
+ */
 export function isConversationRow(wrapper: Element): boolean {
 	return (
-		wrapper.querySelector("[data-transcript-user],[data-transcript-answer],[data-transcript-answer-foot]") !== null
+		wrapper.querySelector(
+			'[data-transcript-user],[data-transcript-answer],[data-transcript-answer-foot],[data-transcript-entry="pirome.hands-free.dictated-turn"]',
+		) !== null
 	);
 }
 
