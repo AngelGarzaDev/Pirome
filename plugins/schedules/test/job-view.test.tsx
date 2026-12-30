@@ -1,95 +1,66 @@
-// The job's view on page stand-ins (`/v1/testing/page`): the page draws the job at its address through the real
-// page host, its prompt and standing live; Run now fires it; Disable pauses it; with Read alone no buttons show.
+// The job's view in a real page (`componentPage`): the page draws the job at its address through the real
+// page host on a real server, its prompt and standing live; Run now sends its call (held and refused here:
+// a delivery to Team, not a session, is the scheduler's own test, in its server tests); Disable pauses it
+// and Enable resumes it; with Read alone no buttons show.
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type EpochMs } from "@earendil-works/pi-roam/v1";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
-import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
+import { it } from "node:test";
+import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
-import { JobKind, type JobState, JobView } from "../contract.ts";
-import schedulesWeb from "../web.tsx";
+import { type JobInput, JobKind, JobView } from "../contract.ts";
 
-const pi = ids.workspace("pi");
-const job = ids.thing("j1", JobKind);
-
-/** The page: what its address shows, drawn by the page host. */
-function Page() {
-	return <PageView current page={usePageView()} />;
+/** A page showing one made job (`input` its make input, as a person or tool would give it). */
+async function shownJob(over: Partial<JobInput> = {}): Promise<ComponentPage> {
+	const page = await componentPage();
+	const job = await page.make(JobKind, {
+		name: "Build check",
+		input: { prompt: "Check the build", schedule: { kind: "every", everyMs: 300_000 }, ...over },
+	});
+	page.show(job, JobView);
+	return page;
 }
 
-const state: JobState = {
-	prompt: "Check the build",
-	schedule: { kind: "every", everyMs: 300_000, anchorAt: 0 as EpochMs },
-	session: ids.workspace("s1") as JobState["session"],
-	enabled: true,
-	missed: "catch_up_one",
-	runCount: 2,
-	status: "scheduled",
-	lastError: "",
-};
-
-let page: PageStandIns;
-let value: ReturnType<typeof standInValue<JobState>>;
-beforeEach(async () => {
-	value = standInValue<JobState>({ ...state });
-	page = await pageStandIns(
-		{
-			tree: {
-				workspace: pi,
-				kind: ids.kind("pi.things.pi"),
-				name: "Root",
-				things: [{ thing: job, kind: JobKind.name, name: "Build check", ticks: ["read", "edit", "run"] }],
-			},
-			serve: [
-				standIn(JobKind, ({ self }) => ({
-					job: () => value.watch(self),
-					configure: async () => value.value,
-					setEnabled: async ({ enabled }: { enabled: boolean }) => {
-						value.set({ ...value.value, enabled });
-						return value.value;
-					},
-					runNow: async () => {
-						value.set({ ...value.value, runCount: value.value.runCount + 1 });
-						return value.value;
-					},
-					history: async () => [],
-				})),
-			],
-			builtIns: ["things", "transcript", "mentions", "preferences"],
-			facets: [{ name: "pirome.schedules", facet: schedulesWeb }],
-			address: `/w/${pi}/t/${job}?view=${JobView}`,
-		},
-		context,
-	);
-	page.render(<Page />);
-});
-afterEach(() => page.close(context));
-
-it("shows the job, runs it now, and pauses it", async () => {
+it("shows the job, sends Run now and pauses and resumes it", async () => {
+	const page = await shownJob();
 	await page.screen.findByText("Check the build");
-	await page.screen.findByText("2 runs · scheduled");
+	await page.screen.findByText("0 runs · scheduled");
+	const held = page.calls.hold(JobKind, "runNow");
 	await page.user.click(await page.screen.findByRole("button", { name: "Run now" }));
-	await page.screen.findByText("3 runs · scheduled");
+	const made = await held.made;
+	assert.equal(made.method, "runNow", "Run now sent runNow");
+	held.refuse(new Error("delivery refused"));
+	await page.screen.findByText("delivery refused");
+	await page.screen.findByText("0 runs · scheduled");
 	await page.user.click(await page.screen.findByRole("button", { name: "Disable" }));
-	await page.screen.findByRole("button", { name: "Enable" });
+	await page.screen.findByText("No next run");
+	await page.user.click(await page.screen.findByRole("button", { name: "Enable" }));
+	await page.screen.findByText(/Next run/);
+	assert.ok(
+		page.calls.log.filter((call) => call.method === "setEnabled").length === 2,
+		"Disable and Enable each sent setEnabled",
+	);
 	assert.deepEqual(page.errors, []);
 });
 
 it("shows no buttons with Read alone", async () => {
-	page.behavior.setTicks(job, ["read"]);
+	const page = await shownJob();
+	await page.screen.findByText("Check the build");
+	await page.setRole("viewer");
 	await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Run now" }) === null));
+	await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Disable" }) === null));
+	await page.screen.findByText("Check the build");
 	assert.deepEqual(page.errors, []);
 });
 
 it("reads a sub-minute interval in seconds, not 0m or 1m", async () => {
-	value.set({ ...value.value, schedule: { kind: "every", everyMs: 30_000, anchorAt: ids.epochMs(0) } });
+	const page = await shownJob({ schedule: { kind: "every", everyMs: 30_000 } });
 	await page.screen.findByText("every 30s");
 	assert.deepEqual(page.errors, []);
 });
 
-it("announces no next run while paused, even with one stored", async () => {
-	value.set({ ...value.value, enabled: false, nextRunAt: ids.epochMs(Date.now() + 60_000) });
+it("announces no next run while paused", async () => {
+	const page = await shownJob();
+	await page.screen.findByText(/Next run/);
+	await page.user.click(await page.screen.findByRole("button", { name: "Disable" }));
 	await page.screen.findByText("No next run");
 	assert.deepEqual(page.errors, []);
 });

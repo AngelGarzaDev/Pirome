@@ -1,14 +1,14 @@
-// Hands-free activation and the answer foot on page stand-ins (`/v1/testing/page`): one tap on
+// Hands-free activation and the answer foot in a real page (`componentPage`): one tap on
 // Hands-free begins listening (the mic opens, Dictate reads Stop) with no second tap on Dictate;
 // a page loading with hands-free remembered on does not open the mic by itself; and an answer foot
 // draws the built-in foot with no Listen button in either mode. The mic and recorder are fakes
 // counted by the test; nothing is transcribed or spoken here.
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
+import { it } from "node:test";
 import { Composer } from "@earendil-works/elanor-react";
-import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import { type SessionId, SIGN_IN_STORAGE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { AnswerFootProps, ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { AutoReadFoot, HandsFreeControls } from "../web.tsx";
 
@@ -41,7 +41,6 @@ class EmittingRecorder extends FakeRecorder {
 
 let micCalls = 0;
 let micConstraints: MediaStreamConstraints[] = [];
-let page: PageStandIns | null = null;
 
 function installFakeMic(): void {
 	const stream = {
@@ -60,28 +59,17 @@ function installFakeMic(): void {
 	});
 }
 
-async function startPage(rememberedOn: boolean, storage: Record<string, string> = {}): Promise<PageStandIns> {
+async function startPage(rememberedOn: boolean, storage: Record<string, string> = {}): Promise<ComponentPage> {
 	micCalls = 0;
 	micConstraints = [];
-	page = await pageStandIns(
-		{
-			storage: {
-				...(rememberedOn ? { "pirome.hands-free:on": "on" } : {}),
-				...storage,
-			},
-		},
-		context,
-	);
-	// After the stand-ins stand up: they install the page globals (navigator among them), so the fake
-	// mic must land on the navigator the components will see.
+	const page = await componentPage();
+	// The remembered mode and any seeded storage, in before anything renders (each case's page is a
+	// fresh document, so these never carry into the next case).
+	if (rememberedOn) localStorage.setItem("pirome.hands-free:on", "on");
+	for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
 	installFakeMic();
 	return page;
 }
-
-afterEach(async () => {
-	await page?.close(context);
-	page = null;
-});
 
 /** Hands-free controls inside a composer, as production mounts them (DictateButton sends through the Root). */
 function Shelled(props: ComposerButtonProps) {
@@ -99,9 +87,9 @@ function controls(
 ): ComposerButtonProps {
 	return {
 		where: {
-			workspace: ids.workspace("pi"),
-			...(session === undefined ? {} : { session: ids.session(session) }),
-			...(conversation === undefined ? {} : { conversation: ids.conversation(conversation) }),
+			workspace: "pi" as WorkspaceId,
+			...(session === undefined ? {} : { session: session as SessionId }),
+			...(conversation === undefined ? {} : { conversation: conversation as ConversationKey }),
 		},
 		insert: (value) => {
 			if (typeof value === "string") inserted.push(value);
@@ -135,9 +123,8 @@ it("one tap on Hands-free begins listening, with no second tap on Dictate", asyn
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	assert.equal(micCalls, 0);
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
-	// Dictate is recording (it reads Stop), from that one tap alone. (Stand-ins replay the mount
-	// under StrictMode, so the start effect runs twice there and the mic may open twice, the first
-	// attempt superseded; a real page opens it once.)
+	// Dictate is recording (it reads Stop), from that one tap alone. (StrictMode replays the mount,
+	// so the start effect runs twice and the mic may open twice, the first attempt superseded.)
 	await p.screen.findByRole("button", { name: "Stop" });
 	assert.ok(micCalls >= 1, "the mic opened from the toggle tap");
 	assert.deepEqual(p.errors, []);
@@ -317,8 +304,8 @@ it("loading with Hands-free remembered on does not start listening by itself", a
 
 it("sends the page's sign-in token on the transcription fetch, and inserts the text", async () => {
 	const inserted: string[] = [];
-	page = await pageStandIns({ storage: { [SIGN_IN_STORAGE]: "test-token" } }, context);
-	const p = page;
+	const p = await componentPage();
+	localStorage.setItem(SIGN_IN_STORAGE, "test-token");
 	installFakeMic();
 	Object.assign(globalThis, { MediaRecorder: EmittingRecorder });
 	p.render(<Shelled {...controls(inserted)} />);
@@ -718,7 +705,7 @@ it("starts fetching the next read-aloud chunk before the first clip can play", a
 	try {
 		// Two-plus chunks of plain sentences. The next chunk's fetch must begin up front (overlapping
 		// the current clip's playback) rather than after it ends, so a slow local TTS generation does
-		// not leave a silence between clips. (Stand-ins replay the mount and cancel the first play
+		// not leave a silence between clips. (StrictMode replays the mount and cancels the first play
 		// attempt, so fetch ordering — both fetches started before any play — is what is observable.)
 		const markdown = `${"One. ".repeat(200)}${"Two. ".repeat(200)}`;
 		p.render(<AutoReadFoot {...footProps()} arrived answer={{ key: "prefetch-answer", markdown }} />);
@@ -962,7 +949,7 @@ it("clears a dictation failure alert when a later segment transcribes", async ()
 
 /** Barge-in rig: hands-free listening with a controllable analyser level, and a speak route whose
  * fetch stays in flight for a while (ignoring its signal) so the play attempt — and its registered
- * interrupt — stay alive through the level rise. (Stand-ins replay mounts and cancel mount-effect
+ * interrupt — stay alive through the level rise. (StrictMode replays mounts and cancels mount-effect
  * playback itself, so what is observable is the recovery: barged speech transcribed and sent.) */
 async function bargeRig(echoCancellation: boolean, transcribeText = "next turn") {
 	const inserted: string[] = [];
@@ -1019,7 +1006,7 @@ async function bargeRig(echoCancellation: boolean, transcribeText = "next turn")
 	return { p, inserted, restore, dictated, transcribedBodies, speakCalls: () => speakCalls };
 }
 
-async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: string): Promise<void> {
+async function renderBargeFoot(p: ComponentPage, inserted: string[], answerKey: string): Promise<void> {
 	p.render(
 		<>
 			<Composer.Root onSubmit={() => {}} toText={() => ""}>
@@ -1043,7 +1030,7 @@ it("barge-in: speech over a loading/playing reply is kept, transcribed and sent 
 		// the barge buffer must still begin at this recorder's first slice (its header), not at
 		// whenever playback happened to begin.
 		p.render(
-			// biome-ignore lint/complexity/noUselessFragments: the stand-in render tree differs without the fragment root (dropping it breaks this test)
+			// biome-ignore lint/complexity/noUselessFragments: the render tree differs without the fragment root (dropping it breaks this test)
 			<>
 				<Composer.Root onSubmit={() => {}} toText={() => ""}>
 					<HandsFreeControls {...controls(inserted)} />

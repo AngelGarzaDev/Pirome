@@ -1,9 +1,9 @@
 # Pi Roam — production image.
-# Pi Roam 1.11.0 requires Node >= 26.15.1, so the base is pinned to that exact
+# Pi Roam 1.12.0 requires Node >= 26.15.1, so the base is pinned to that exact
 # Node by version tag and digest (update both together).
 FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
-ARG PI_ROAM_VERSION=1.11.0
+ARG PI_ROAM_VERSION=1.12.0
 
 # System tools Pi Roam reaches for at runtime:
 #   git             — the git backend (changes view) and plugin installs from git URLs
@@ -53,8 +53,9 @@ ENV PI_ROAM_ROOT=/data \
 # already exist owned by node (uid 1000) — the one host-side
 # mkdir/chown, documented in README.md.
 #
-# Pi Roam 1.11.0 listens on 127.0.0.1 inside the container (no --host option in
-# this release). In compose.yaml a Caddy sidecar shares this container's
+# Pi Roam listens on 127.0.0.1 inside the container by default — the entrypoint
+# never passes --host, by design here. In compose.yaml a Caddy sidecar shares
+# this container's
 # network namespace and proxies over loopback. In compose.prod-npm.yaml the
 # forwarder and LAN proxy run INSIDE this container as entrypoint-supervised
 # children (PI_ROAM_SIDECARS=1): one container recreates atomically, so a

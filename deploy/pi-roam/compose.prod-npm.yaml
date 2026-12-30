@@ -1,11 +1,11 @@
-# Pi Roam — Nginx Proxy Manager variant (Pi Roam 1.11.0).
+# Pi Roam — Nginx Proxy Manager variant (Pi Roam 1.12.0).
 #
 # Use THIS file instead of compose.yaml when this machine already runs
 # Nginx Proxy Manager (NPM) with its own SSL. Nothing here asks for ports
 # 80/443 — NPM keeps those, terminates HTTPS, and forwards to Pi Roam.
 #
-# ONE container, three processes: Pi Roam 1.11.0 listens on 127.0.0.1
-# only, so NPM (a separate container) cannot dial it directly. The image
+# ONE container, three processes: Pi Roam runs here on its default loopback
+# listen, so NPM (a separate container) cannot dial it directly. The image
 # runs Pi Roam plus two embedded helpers, supervised by its entrypoint:
 #   - forwarder (raw TCP, in-container port 8797): the NPM door. NPM's
 #     Proxy Host forwards your domain to pi-roam:8797, headers untouched;
@@ -67,8 +67,8 @@ services:
       dockerfile: Dockerfile
       args:
         # Exact release, overridable in .env for upgrades/rollbacks.
-        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.11.0}
-    image: pi-roam:${PI_ROAM_VERSION:-1.11.0}
+        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.12.0}
+    image: pi-roam:${PI_ROAM_VERSION:-1.12.0}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-UTC}

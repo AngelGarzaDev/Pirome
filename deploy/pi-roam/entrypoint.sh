@@ -2,8 +2,8 @@
 # Pi Roam container entrypoint.
 #
 # `server` (the default) starts Pi Roam in the foreground — the container's
-# main process. Pi Roam 1.11.0 listens on 127.0.0.1 only (this release has no
-# --host option), by design here: in compose.yaml a Caddy sidecar shares this
+# main process. Pi Roam runs here on its default loopback listen (the
+# entrypoint never passes --host), by design: in compose.yaml a Caddy sidecar shares this
 # container's network namespace and proxies to it over loopback; in
 # compose.prod-npm.yaml the forwarder and LAN proxy run inside this container as
 # supervised children (PI_ROAM_SIDECARS=1, below) and dial it over loopback.

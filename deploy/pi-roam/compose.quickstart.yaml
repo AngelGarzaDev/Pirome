@@ -1,4 +1,4 @@
-# Pi Roam — quickstart variant (Pi Roam 1.11.0).
+# Pi Roam — quickstart variant (Pi Roam 1.12.0).
 #
 # NEW INSTALLS: the low-friction way in. One container (Pi Roam plus its
 # embedded LAN proxy, supervised by the entrypoint — the same single-
@@ -36,8 +36,8 @@ services:
       dockerfile: Dockerfile
       args:
         # Exact release, overridable in .env for upgrades/rollbacks.
-        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.11.0}
-    image: pi-roam:${PI_ROAM_VERSION:-1.11.0}
+        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.12.0}
+    image: pi-roam:${PI_ROAM_VERSION:-1.12.0}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-UTC}

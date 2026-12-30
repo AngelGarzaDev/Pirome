@@ -54,10 +54,10 @@ Inspired by the Pi coding agent's prompt schedulers (`pi.dev/packages`: `pi-sche
 
 ## Develop
 
-From the repository root (the plugin has no `package.json` of its own):
+From the repository root:
 
 ```sh
-npm install --ignore-scripts
+npm install
 npm run format
 npm run check
 npm test
@@ -65,4 +65,9 @@ npm run test:page
 ```
 
 `croner` is the one dependency beyond Pi Roam itself: cron expressions (5-field, or 6 with seconds) and IANA
-timezones, computed against the job's stored timezone.
+timezones, computed against the job's stored timezone. It is declared in this plugin's own `package.json`, so a
+standalone install resolves it from the plugin's `node_modules` as Pi Roam installs it there; the root install's
+postinstall installs it into this folder (`--legacy-peer-deps --omit=dev`, so Pi Roam itself is not duplicated
+into it). Loading the plugin from a checkout without that folder install fails its server build, so run
+`npm install --ignore-scripts --legacy-peer-deps --omit=dev --prefix plugins/schedules` after any checkout or
+sync that lacks it (installing with `--ignore-scripts` at the root skips the postinstall).

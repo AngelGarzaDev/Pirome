@@ -21,10 +21,11 @@ host folder **you** choose (`PI_ROAM_HOST_DIR`, below), bind-mounted into
 the container. You create that folder once; Pi Roam creates everything
 inside it on first start.
 
-One wrinkle, in plain terms: this Pi Roam release (1.11.0) only ever listens
-on its own machine's loopback address, and it refuses a web address until that
-address has been added inside Pi Roam itself. So the stack does two things to
-make that workable, both automatically:
+One wrinkle, in plain terms: this stack runs Pi Roam (1.12.0) on its own
+machine's loopback address only — the entrypoint passes no `--host` option, so
+nothing but the proxies below can dial it — and it refuses a web address until
+that address has been added inside Pi Roam itself. So the stack does two
+things to make that workable, both automatically:
 
 - Caddy — or, in the Nginx Proxy Manager variant, a tiny TCP forwarder
   embedded in Pi Roam's own container —
@@ -276,7 +277,7 @@ docker compose up -d --build
 ```
 
 That one command builds the Pi Roam image (pinned Node 26.15.1 + Pi Roam
-1.11.0) and starts all containers (in the Nginx Proxy Manager variant use
+1.12.0) and starts all containers (in the Nginx Proxy Manager variant use
 `-f compose.prod-npm.yaml` — one container). They come back after reboots on their own.
 
 ## First sign-in
@@ -418,7 +419,7 @@ cd deploy/pi-roam
 docker compose -f compose.quickstart.yaml down   # stop first: files copied between writes
 mkdir -p backups
 docker run --rm -v pi_roam_quickstart_data:/data:ro -v "$PWD/backups:/backup" \
-  pi-roam:1.11.0 tar -czf /backup/pi_roam_quickstart_data.tar.gz -C /data .
+  pi-roam:1.12.0 tar -czf /backup/pi_roam_quickstart_data.tar.gz -C /data .
 # restart when ready: docker compose -f compose.quickstart.yaml up -d
 ```
 
@@ -433,7 +434,7 @@ first — `tar` over the top does not delete files the backup lacks):
 
 ```sh
 docker run --rm -v pi_roam_quickstart_data:/data -v "$PWD/backups:/backup:ro" \
-  pi-roam:1.11.0 tar -xzf /backup/pi_roam_quickstart_data.tar.gz -C /data
+  pi-roam:1.12.0 tar -xzf /backup/pi_roam_quickstart_data.tar.gz -C /data
 ```
 
 Verify the hidden `.pi.secrets-key-…` folders sit beside `pi/`
@@ -449,7 +450,7 @@ quickstart archive into the variant's `pi-roam` host folder (as root
 so ownership lands on uid 1000: extract, then
 `sudo chown -R 1000:1000 <PI_ROAM_HOST_DIR>/pi-roam`), or copy a host
 folder's contents into the volume with a root helper
-(`docker run --rm --user root -v pi_roam_quickstart_data:/data -v <folder>:/src:ro pi-roam:1.11.0 cp -a /src/. /data/`).
+(`docker run --rm --user root -v pi_roam_quickstart_data:/data -v <folder>:/src:ro pi-roam:1.12.0 cp -a /src/. /data/`).
 Either way: stack stopped, hidden folders included, sign-ins checked
 before the old copy is removed.
 

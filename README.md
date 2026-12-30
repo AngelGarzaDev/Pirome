@@ -20,7 +20,7 @@ on its own. The rules for how features are chosen and built live in
 | [`plugins/pulse/`](plugins/pulse/) | **Pulse.** Stronger alerts for sessions waiting on you: a blocked session's icon pulses in the rail instead of spinning, and a new request to you arrives as a toast by the Inbox and, if you allow it, a browser notification. |
 | [`plugins/schedules/`](plugins/schedules/) | **Schedules.** Scheduled prompts for a session: one-shot, interval and cron jobs that deliver a prompt to the session's agent at the due time, even when nobody is watching. Jobs are things living in the session they fire in. |
 
-Pi Roam is pinned (`package.json`: `@earendil-works/pi-roam` 1.11.0). Bump
+Pi Roam is pinned (`package.json`: `@earendil-works/pi-roam` 1.12.0). Bump
 `PI_ROAM_VERSION` in `.env` to upgrade; set it back to roll back (back up your
 data folder first).
 
@@ -104,7 +104,7 @@ the annotated list):
 | `PI_ROAM_DOMAIN` | Caddy variant | Your Pi Roam domain; Caddy obtains its certificate automatically. |
 | `NPM_NETWORK` | NPM variant | The dedicated Docker network NPM and Pi Roam meet on (created for you; leave unset for the default). |
 | `PI_ROAM_LAN_BIND` | NPM variant | Interface the plain-HTTP LAN address binds to (default: all IPv4 — trusted networks only). |
-| `PI_ROAM_VERSION` | both | Exact Pi Roam release to build (default `1.11.0`). |
+| `PI_ROAM_VERSION` | both | Exact Pi Roam release to build (default `1.12.0`). |
 | `PI_ROAM_PORT` | both | Pi Roam's port inside the container (default `8799`). |
 | `TZ` | both | Time zone for logs and timestamps. |
 
