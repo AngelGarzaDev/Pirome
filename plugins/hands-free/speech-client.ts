@@ -158,6 +158,7 @@ export function upstreamErrorText(body: string): string {
 export function speechErrorText(what: "Transcription" | "Read-aloud", status: number, body: string): string {
 	const detail = upstreamErrorText(body);
 	if (status === 409) return "Set up speech services first in Settings → Speech.";
+	if (status === 401) return "Your sign-in was not accepted — reload the page and sign in again.";
 	if (status === 403) {
 		return what === "Transcription"
 			? "You must be signed in to dictate."

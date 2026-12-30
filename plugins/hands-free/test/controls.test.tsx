@@ -5,7 +5,7 @@
 // counted by the test; nothing is transcribed or spoken here.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import type { AnswerFootProps, ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -25,6 +25,15 @@ class FakeRecorder {
 	}
 	stop(): void {
 		this.state = "inactive";
+		this.onstop?.();
+	}
+}
+
+/** A recorder that hands back one audio chunk when stopped, so a clip exists to transcribe. */
+class EmittingRecorder extends FakeRecorder {
+	override stop(): void {
+		this.state = "inactive";
+		this.ondataavailable?.({ data: new Blob(["clip"]) });
 		this.onstop?.();
 	}
 }
@@ -112,6 +121,37 @@ it("loading with Hands-free remembered on does not start listening by itself", a
 	await p.screen.findByRole("button", { name: "Hands-free on" });
 	await p.screen.findByRole("button", { name: "Dictate" });
 	assert.equal(micCalls, 0);
+	assert.deepEqual(p.errors, []);
+});
+
+it("sends the page's sign-in token on the transcription fetch, and inserts the text", async () => {
+	const inserted: string[] = [];
+	page = await pageStandIns({ storage: { [SIGN_IN_STORAGE]: "test-token" } }, context);
+	const p = page;
+	installFakeMic();
+	Object.assign(globalThis, { MediaRecorder: EmittingRecorder });
+	p.render(<HandsFreeControls {...controls(inserted)} />);
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	await p.screen.findByRole("button", { name: "Stop" });
+	// Stand in for the route: capture what the page sends and answer text, as the server would.
+	let seenHeaders: Record<string, string> | undefined;
+	const realFetch = globalThis.fetch;
+	Object.assign(globalThis, {
+		fetch: async (_url: unknown, init?: { headers?: Record<string, string> }) => {
+			seenHeaders = init?.headers;
+			return { ok: true, status: 200, json: async () => ({ text: "hello from fetch" }) };
+		},
+	});
+	try {
+		await p.user.click(await p.screen.findByRole("button", { name: "Stop" }));
+		await p.screen.findByRole("button", { name: "Dictate" });
+	} finally {
+		Object.assign(globalThis, { fetch: realFetch });
+	}
+	// A plain fetch carries no sign-in and admission answers 401 before the route runs: the token must ride.
+	assert.equal(seenHeaders?.Authorization, "Bearer test-token");
+	assert.deepEqual(inserted, ["hello from fetch"]);
 	assert.deepEqual(p.errors, []);
 });
 
