@@ -359,6 +359,13 @@ function DictateButtonInner({
 	const wasReadAloudRef = useRef(false);
 	/** The segment being captured was seeded by a barge-in: its outcome resumes or drops the held reply. */
 	const segmentSeededRef = useRef(false);
+	/**
+	 * Speech in the current segment started while the agent was still working on the previous
+	 * reply. Sampled at the first speech slice, because the previous run may finish (and its
+	 * working line vanish) while the person is still talking — a segment-end-only check misses
+	 * exactly those early barges, and the overtaken reply then lands and plays.
+	 */
+	const segmentBargedRef = useRef(false);
 	// Slices heard while a reply loads or plays, kept (header first, capped) so speech barged in
 	// during generation is still there to transcribe when the interrupt fires.
 	const bargeBufferRef = useRef<Blob[]>([]);
@@ -419,10 +426,11 @@ function DictateButtonInner({
 	};
 
 	/**
-	 * Is the agent running on this conversation right now (its live working line drawn)? Asked when
-	 * a segment ENDS, before anything is sent: a working line then belongs to the previous turn’s
-	 * run, so speech over it barged in during generation. Asked at send time it would false-positive
-	 * on ordinary turns, whose own run has usually started by the time the send returns.
+	 * Is the agent running on this conversation right now (its live working line drawn)? Sampled
+	 * when speech starts and when a segment ends, always before anything is sent: a working line
+	 * then belongs to the previous turn's run, so speech over it barged in during generation.
+	 * Asked at send time it would false-positive on ordinary turns, whose own run has usually
+	 * started by the time the send returns.
 	 */
 	const agentIsWorking = (): boolean => {
 		if (where.conversation === undefined) return false;
@@ -435,8 +443,11 @@ function DictateButtonInner({
 		suppressNextReadAloudAt = Date.now();
 	};
 
-	const transcribeSegment = async (blob: Blob, sendTurn: boolean, seeded = false) => {
-		const bargedDuringGeneration = !seeded && agentIsWorking();
+	const transcribeSegment = async (blob: Blob, sendTurn: boolean, seeded = false, bargedAtSpeech = false) => {
+		// bargedAtSpeech is captured at enqueue time: the next segment resets the live ref before
+		// this queued transcription runs. The segment-end sample covers speech that began while
+		// the previous run had not drawn its working line yet.
+		const bargedDuringGeneration = !seeded && (bargedAtSpeech || agentIsWorking());
 		if (blob.size === 0) {
 			if (!cancelledRef.current) setError(t("noAudio"));
 			if (seeded && !cancelledRef.current) readAloudControl?.resume();
@@ -474,12 +485,18 @@ function DictateButtonInner({
 						// send did not land, the text waits in the composer for a manual send instead.
 						const sent = await sendDictatedTurn(text);
 						if (!sent && !cancelledRef.current) insert(text);
-						if (sent) noteDictatedTurnSent(seeded, bargedDuringGeneration);
+						if (sent) {
+							noteDictatedTurnSent(seeded, bargedDuringGeneration);
+							// The overtaken answer may have landed and started playing while this speech
+							// was captured and transcribed; abandon it now that this turn is in.
+							if (bargedDuringGeneration) readAloudControl?.drop();
+						}
 					} else {
 						insert(text);
 						if (sendTurn) {
 							submitTurn();
 							noteDictatedTurnSent(seeded, bargedDuringGeneration);
+							if (bargedDuringGeneration) readAloudControl?.drop();
 						}
 					}
 					// The barged speech became a turn (or waits in the composer as one): the held reply
@@ -499,8 +516,8 @@ function DictateButtonInner({
 	};
 
 	/** Segments transcribe in the order spoken, while capture of the next is already running. */
-	const enqueueSegment = (blob: Blob, sendTurn: boolean, seeded = false) => {
-		queueRef.current = queueRef.current.then(() => transcribeSegment(blob, sendTurn, seeded));
+	const enqueueSegment = (blob: Blob, sendTurn: boolean, seeded = false, bargedAtSpeech = false) => {
+		queueRef.current = queueRef.current.then(() => transcribeSegment(blob, sendTurn, seeded, bargedAtSpeech));
 	};
 
 	const analyserLevel = (): number => {
@@ -539,6 +556,7 @@ function DictateButtonInner({
 		bargeBufferRef.current = [];
 		bargeSeededRef.current = false;
 		segmentSeededRef.current = false;
+		segmentBargedRef.current = false;
 		lastChunkAtRef.current = performance.now();
 		recorder.ondataavailable = (event) => {
 			if (recorderRef.current !== recorder || event.data.size === 0 || cancelledRef.current) return;
@@ -634,6 +652,7 @@ function DictateButtonInner({
 			const vad = vadRef.current;
 			const wasSpeaking = vad.speaking;
 			const kind = vad.feed(analyserLevel(), dt);
+			if (kind === "started") segmentBargedRef.current = agentIsWorking();
 			if (kind === "discarded") {
 				// A blip: shed the whole recorder (the next segment's header stays intact) and keep listening.
 				// A discarded barge-seeded segment was noise, not a turn: the held reply resumes.
@@ -656,7 +675,7 @@ function DictateButtonInner({
 			const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
 			chunksRef.current = [];
 			if (recorder.state !== "inactive") recorder.stop();
-			enqueueSegment(blob, true, segmentSeededRef.current);
+			enqueueSegment(blob, true, segmentSeededRef.current, segmentBargedRef.current);
 			if (loopRef.current && !cancelledRef.current && !beginSegment()) {
 				setError(t("recordingFailed"));
 				teardown();
@@ -685,7 +704,7 @@ function DictateButtonInner({
 			// A manually stopped barge-seeded segment was not sent as a turn: the held reply is
 			// abandoned with listening, as any manual stop abandons the current stretch.
 			if (segmentSeededRef.current) readAloudControl?.drop();
-			enqueueSegment(blob, false, segmentSeededRef.current);
+			enqueueSegment(blob, false, segmentSeededRef.current, segmentBargedRef.current);
 		};
 		return recorder;
 	};
@@ -795,6 +814,7 @@ function DictateButtonInner({
 		echoFloorRef.current = 0;
 		wasReadAloudRef.current = false;
 		segmentSeededRef.current = false;
+		segmentBargedRef.current = false;
 		// The detector: loudness from an analyser on the same stream. Unavailable (no AudioContext)
 		// just means the manual Stop ends segments.
 		try {
