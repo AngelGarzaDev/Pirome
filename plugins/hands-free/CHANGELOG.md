@@ -39,6 +39,9 @@
 
 ### Fixed
 
+- Barging in returned a transcription error: the recovered segment was buffered only from when
+  playback began, mid-recorder, so it reached the speech service without its container header and
+  undecodable. The buffer now mirrors the segment from the recorder's first slice.
 - Barge-in did not fire while a reply clip was still being generated: stopping aborted only the
   latest speech fetch (the prefetch overwrote its controller), so the in-flight generation ran on,
   and speech barged in during generation was dropped with the other playback slices. Stop now aborts

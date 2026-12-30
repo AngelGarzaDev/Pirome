@@ -980,6 +980,7 @@ async function bargeRig(echoCancellation: boolean) {
 	URL.createObjectURL = () => "blob:fake";
 	URL.revokeObjectURL = () => {};
 	const dictated: string[] = [];
+	const transcribedBodies: string[] = [];
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	Object.assign(globalThis, {
 		fetch: async (url: unknown, init?: { body?: unknown }) => {
@@ -995,6 +996,7 @@ async function bargeRig(echoCancellation: boolean) {
 				dictated.push(typeof body.text === "string" ? body.text : "");
 				return { ok: true, status: 200, json: async () => ({ sent: true }) };
 			}
+			if (init?.body instanceof Blob) transcribedBodies.push(await init.body.text());
 			return { ok: true, status: 200, json: async () => ({ text: "next turn" }) };
 		},
 	});
@@ -1008,7 +1010,7 @@ async function bargeRig(echoCancellation: boolean) {
 		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
 		Object.assign(globalThis, { MediaRecorder: prevRecorder });
 	};
-	return { p, inserted, restore, dictated };
+	return { p, inserted, restore, dictated, transcribedBodies };
 }
 
 async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: string): Promise<void> {
@@ -1030,12 +1032,25 @@ it("barge-in: speech over a loading/playing reply is kept, transcribed and sent 
 	const rig = await bargeRig(true);
 	const { p, inserted, restore } = rig;
 	try {
-		await renderBargeFoot(p, inserted, "barge-answer-1");
+		// Listening first, for several recorder slices, and only then does the reply start playing:
+		// the barge buffer must still begin at this recorder's first slice (its header), not at
+		// whenever playback happened to begin.
+		p.render(
+			<>
+				<Composer.Root onSubmit={() => {}} toText={() => ""}>
+					<HandsFreeControls {...controls(inserted)} />
+				</Composer.Root>
+			</>,
+		);
 		installBargeMic(true);
 		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 		await p.screen.findByRole("button", { name: "Dictate" });
 		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
 		await p.screen.findByRole("button", { name: "Stop" });
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		await renderBargeFoot(p, inserted, "barge-answer-1");
+		installBargeMic(true);
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 		// Speak over the reply for a moment, then stop: the interrupt fires on the sustained speech,
 		// the buffered slices become the segment, and the pause after ends it as a turn.
 		FakeAnalyser.level = 40;
@@ -1046,6 +1061,13 @@ it("barge-in: speech over a loading/playing reply is kept, transcribed and sent 
 			await new Promise((r) => setTimeout(r, 25));
 		}
 		assert.deepEqual(rig.dictated, ["next turn"]);
+		// The recovered segment is this recorder's own audio from its first slice: the container
+		// header must lead it, or the speech service receives an undecodable blob.
+		assert.equal(rig.transcribedBodies.length, 1);
+		assert.ok(
+			rig.transcribedBodies[0]?.startsWith("HEADER"),
+			`segment lost its header: ${JSON.stringify(rig.transcribedBodies)}`,
+		);
 		assert.deepEqual(p.errors, []);
 	} finally {
 		restore();
