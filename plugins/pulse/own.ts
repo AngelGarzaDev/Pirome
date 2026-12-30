@@ -1,5 +1,6 @@
 // Pulse's per-person preferences (`pirome.pulse.*`): declared here, stored by the preferences plugin, set by each
-// person in Your settings. Data only: every facet imports it. A preference no page has stored reads its default.
+// person in Your settings. Data only, shared by this plugin's own facets (`own.ts`: not another plugin's API).
+// A preference no page has stored reads its default.
 import { bool } from "@earendil-works/pi-roam/v1";
 import { pulsePlugin } from "./plugin.ts";
 

@@ -2,7 +2,7 @@
 // values); everything else is the page's (web.tsx, rail.tsx) — no kind, no store of its own.
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
-import { PulsePreferences } from "./contract.ts";
+import { PulsePreferences } from "./own.ts";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Preferences, PulsePreferences);

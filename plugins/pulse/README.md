@@ -6,8 +6,9 @@ you even when you're looking elsewhere.
 
 ## What it does
 
-- **Blocked sessions pulse.** In the coding rail, a blocked session's whole icon pulses and its mark rings
-  instead of spinning a comet: working is still the comet, waiting is the pulse, failed stays failure.
+- **Blocked sessions pulse.** In the coding rail, a blocked session's whole icon pulses and its mark blinks
+  as a highlighted grid instead of spinning a comet: working is still the comet, waiting is the pulse. (A
+  blocked session's failure still reads in its mark's accessible name.)
 - **Toasts.** When a session becomes blocked — or, if you turn it on, finishes with an unseen answer —
   a toast appears at the window's bottom (the commands plugin's failure-notice column), naming the session
   and what it needs, with Open. Ignored, it shrinks away after ten seconds; nothing is lost, since the
