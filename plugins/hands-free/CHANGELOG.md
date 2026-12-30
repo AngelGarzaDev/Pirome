@@ -41,6 +41,10 @@
 
 ### Fixed
 
+- Ordinary dictated turns sometimes had their own reply silently suppressed: the overtaken-reply
+  check ran when the send returned, by which time the turn's own run had usually started, so its
+  working line made the check fire. The check now runs when the segment ends, before anything is
+  sent — a working line then can only belong to the previous turn's run.
 - Long replies sat silent for ~10 s before their first audio: read-aloud chunks were synthesized
   whole at up to 800 characters, and synthesis runs about 13 ms per character, so the first chunk
   alone took ten seconds (short replies felt instant, which read as inconsistency). Chunks are now

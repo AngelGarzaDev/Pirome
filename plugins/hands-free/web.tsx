@@ -419,20 +419,24 @@ function DictateButtonInner({
 	};
 
 	/**
-	 * A dictated turn just went out. If the agent is still working on the previous reply (its live
-	 * working line is on this conversation's transcript), the person barged in during generation:
-	 * that reply, when it lands, must stand down instead of reading over the new turn. A seeded
-	 * barge already paused/dropped it, so it needs no flag.
+	 * Is the agent running on this conversation right now (its live working line drawn)? Asked when
+	 * a segment ENDS, before anything is sent: a working line then belongs to the previous turn’s
+	 * run, so speech over it barged in during generation. Asked at send time it would false-positive
+	 * on ordinary turns, whose own run has usually started by the time the send returns.
 	 */
-	const noteDictatedTurnSent = (seeded: boolean) => {
-		if (seeded || where.conversation === undefined) return;
+	const agentIsWorking = (): boolean => {
+		if (where.conversation === undefined) return false;
 		const key = String(where.conversation).replace(/"/g, '\\"');
-		if (document.querySelector(`section[data-transcript="${key}"] [data-transcript-working]`) !== null) {
-			suppressNextReadAloudAt = Date.now();
-		}
+		return document.querySelector(`section[data-transcript="${key}"] [data-transcript-working]`) !== null;
+	};
+
+	const noteDictatedTurnSent = (seeded: boolean, bargedDuringGeneration: boolean) => {
+		if (seeded || !bargedDuringGeneration) return;
+		suppressNextReadAloudAt = Date.now();
 	};
 
 	const transcribeSegment = async (blob: Blob, sendTurn: boolean, seeded = false) => {
+		const bargedDuringGeneration = !seeded && agentIsWorking();
 		if (blob.size === 0) {
 			if (!cancelledRef.current) setError(t("noAudio"));
 			if (seeded && !cancelledRef.current) readAloudControl?.resume();
@@ -470,12 +474,12 @@ function DictateButtonInner({
 						// send did not land, the text waits in the composer for a manual send instead.
 						const sent = await sendDictatedTurn(text);
 						if (!sent && !cancelledRef.current) insert(text);
-						if (sent) noteDictatedTurnSent(seeded);
+						if (sent) noteDictatedTurnSent(seeded, bargedDuringGeneration);
 					} else {
 						insert(text);
 						if (sendTurn) {
 							submitTurn();
-							noteDictatedTurnSent(seeded);
+							noteDictatedTurnSent(seeded, bargedDuringGeneration);
 						}
 					}
 					// The barged speech became a turn (or waits in the composer as one): the held reply
