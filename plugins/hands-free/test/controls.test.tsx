@@ -600,11 +600,15 @@ it("draws no Listen button on an answer foot while hands-free is off", async () 
 	assert.deepEqual(p.errors, []);
 });
 
+/** Fetch/play ordering across a read-aloud, as the fakes observe it. */
+let audioEvents: string[] = [];
+
 /** A stand-in `Audio` that ends at once, and a speak route answering one fake clip per call. */
 class FakeAudio {
 	onended: (() => void) | null = null;
 	onerror: ((event: unknown) => void) | null = null;
 	play(): Promise<void> {
+		audioEvents.push("play");
 		queueMicrotask(() => this.onended?.());
 		return Promise.resolve();
 	}
@@ -612,6 +616,7 @@ class FakeAudio {
 }
 
 function stubSpeak(): { calls: () => number; restore: () => void } {
+	audioEvents = [];
 	let calls = 0;
 	const realFetch = globalThis.fetch;
 	const realAudio = globalThis.Audio;
@@ -621,6 +626,7 @@ function stubSpeak(): { calls: () => number; restore: () => void } {
 	Object.assign(globalThis, {
 		fetch: async () => {
 			calls += 1;
+			audioEvents.push("fetch");
 			return { ok: true, status: 200, blob: async () => new Blob(["audio"]) };
 		},
 	});
@@ -648,6 +654,29 @@ it("reads a just-arrived answer aloud when hands-free is already on", async () =
 		const deadline = Date.now() + 5000;
 		while (speak.calls() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
 		assert.equal(speak.calls(), 1);
+		assert.equal(p.screen.queryByRole("alert"), null);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		speak.restore();
+	}
+});
+
+it("starts fetching the next read-aloud chunk before the first clip can play", async () => {
+	const p = await startPage(true);
+	const speak = stubSpeak();
+	try {
+		// Two-plus chunks of plain sentences. The next chunk's fetch must begin up front (overlapping
+		// the current clip's playback) rather than after it ends, so a slow local TTS generation does
+		// not leave a silence between clips. (Stand-ins replay the mount and cancel the first play
+		// attempt, so fetch ordering — both fetches started before any play — is what is observable.)
+		const markdown = `${"One. ".repeat(200)}${"Two. ".repeat(200)}`;
+		p.render(<AutoReadFoot {...footProps()} arrived answer={{ key: "prefetch-answer", markdown }} />);
+		await p.screen.findByText("built-in foot");
+		const deadline = Date.now() + 5000;
+		while (audioEvents.length < 2 && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.deepEqual(audioEvents.slice(0, 2), ["fetch", "fetch"], JSON.stringify(audioEvents));
 		assert.equal(p.screen.queryByRole("alert"), null);
 		assert.deepEqual(p.errors, []);
 	} finally {

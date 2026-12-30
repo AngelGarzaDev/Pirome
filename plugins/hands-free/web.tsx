@@ -727,25 +727,42 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		const generation = generationRef.current;
 		setError(null);
 		readAloudCount += 1;
+		// One chunk fetched as a playable blob URL, or null when stopped/superseded or the route answered
+		// an error (already shown). The next chunk fetches while the current clip plays, so clips follow
+		// back to back instead of a generation-length silence between them (a cold local TTS model can
+		// take seconds per chunk, which reads as the reading having stopped).
+		const fetchClip = async (chunk: string): Promise<string | null> => {
+			const res = await fetch(handsFreePlugin.route("speak"), {
+				method: "POST",
+				headers: { "Content-Type": "application/json", ...speechAuthHeaders() },
+				body: JSON.stringify({ text: chunk }),
+			});
+			if (cancelledRef.current || generationRef.current !== generation) return null;
+			if (!res.ok) {
+				const detail = await res.text().catch(() => "");
+				if (cancelledRef.current || generationRef.current !== generation) return null;
+				setError(speechErrorText("Read-aloud", res.status, detail));
+				return null;
+			}
+			const blob = await res.blob();
+			if (cancelledRef.current || generationRef.current !== generation) return null;
+			const url = URL.createObjectURL(blob);
+			urlsRef.current.push(url);
+			return url;
+		};
 		try {
-			for (const chunk of chunks) {
+			let pending: Promise<string | null> | undefined =
+				chunks.length === 0 ? undefined : fetchClip(chunks[0] as string);
+			pending?.catch(() => {});
+			for (let index = 0; index < chunks.length; index++) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
-				const res = await fetch(handsFreePlugin.route("speak"), {
-					method: "POST",
-					headers: { "Content-Type": "application/json", ...speechAuthHeaders() },
-					body: JSON.stringify({ text: chunk }),
-				});
-				if (cancelledRef.current || generationRef.current !== generation) break;
-				if (!res.ok) {
-					const detail = await res.text().catch(() => "");
-					if (cancelledRef.current || generationRef.current !== generation) break;
-					setError(speechErrorText("Read-aloud", res.status, detail));
-					break;
-				}
-				const blob = await res.blob();
-				if (cancelledRef.current || generationRef.current !== generation) break;
-				const url = URL.createObjectURL(blob);
-				urlsRef.current.push(url);
+				const clip = pending;
+				const next = chunks[index + 1];
+				pending = next === undefined ? undefined : fetchClip(next);
+				// A prefetch never awaited (stopped, or an earlier clip failed) must not reject unhandled.
+				pending?.catch(() => {});
+				const url = clip === undefined ? null : await clip;
+				if (url === null) break;
 				const audio = new Audio(url);
 				audioRef.current = audio;
 				await new Promise<void>((resolve, reject) => {
