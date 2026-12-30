@@ -529,6 +529,9 @@ function DictateButtonInner({
 				bargeSeededRef.current = false;
 			}
 			chunksRef.current.push(event.data);
+			// The barge buffer mirrors the segment from this recorder's first slice (its header):
+			// a buffer started only when playback begins would seed a headerless, undecodable segment.
+			if (bargeEnabledRef.current && !bargeSeededRef.current) bargeBufferRef.current.push(event.data);
 			const now = performance.now();
 			const dt = Math.min(500, Math.max(20, now - lastChunkAtRef.current));
 			lastChunkAtRef.current = now;
