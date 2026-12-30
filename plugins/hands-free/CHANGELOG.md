@@ -6,7 +6,8 @@
   ends each utterance at the pause in speech, so segments transcribe and land at the cursor with no
   Stop tap (Stop now ends listening manually, transcribing the current stretch first). Capture is
   dropped while a reply is being read aloud, so turns take turns; listening resumes when it ends. In a
-  browser with no `AudioContext` there is no detector and Stop ends segments as before.
+  browser with no `AudioContext` there is no detector and Stop ends segments as before. A segment
+  the detector ends is sent as the turn automatically; a manually stopped segment still just inserts.
 
 ### Fixed
 
@@ -14,6 +15,9 @@
   while the agent worked — a blank bottom with no sign anything was happening. The live line (its working
   comet drawn only while the run goes on) now stays visible while hands-free is on; its settled summary hides
   again like every other finished work row.
+- Detector-completed turns were transcribed and inserted but never sent: the agent received nothing
+  until the composer was submitted by hand. A detector-ended segment now submits the composer (the
+  composer's own submit action) as the turn.
 - Turn-based segments arrived at the speech service undecodable: shedding idle audio trimmed slices
   from the front of a running recorder, stripping the container header (WebM/MP4/Ogg) the service's
   decoder needs. Idle stretch is now shed by rotating to a fresh recorder instead of trimming, and a

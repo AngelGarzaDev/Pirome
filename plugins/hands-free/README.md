@@ -19,7 +19,7 @@ per-answer Listen buttons — is gone.
     on so a glance shows the agent is working, and hides again once it settles;
   - each finished answer is read aloud automatically, once.
   Speak, and when you stop (a pause of about a second), your words are
-  transcribed and put at the cursor automatically — no need to tap Stop.
+  transcribed and sent as your turn automatically — no need to tap Stop.
   Keep speaking for the next stretch; it lands as its own segment. There is
   no Listen button on replies in either mode —
   automatic read-aloud while hands-free is on is the only way replies are
@@ -31,8 +31,8 @@ per-answer Listen buttons — is gone.
 - **Dictate** — while hands-free is on, a Dictate button sits beside the
   toggle: it reads **Stop** while listening. Listening starts on the
   hands-free tap itself. A detector in the page watches the loudness: when
-  you finish speaking and pause, that stretch is transcribed and your words
-  appear at the cursor ready to edit or send, and listening continues for
+  you finish speaking and pause, that stretch is transcribed and sent as
+  your turn, and listening continues for
   the next stretch. Tap Stop only to end listening manually (it transcribes
   the current stretch first). While a reply is being read aloud, captured
   audio is dropped — the turns take turns — and listening resumes when the

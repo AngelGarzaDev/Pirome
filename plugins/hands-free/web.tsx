@@ -1,3 +1,4 @@
+import { Composer } from "@earendil-works/elanor-react";
 import { defineFacet, PAGE_SIGN_IN_STORAGE, SIGN_IN_STORAGE, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	Components,
@@ -211,6 +212,18 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 	const lastChunkAtRef = useRef(0);
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
 
+	// Sending a finished turn is the composer's own submit (parts are offered insert/focus only):
+	// reached through its context when inside a composer, absent in stand-ins and other hosts,
+	// where a turn then just inserts, as a manually stopped segment always does.
+	let submitTurn: (() => void) | null = null;
+	try {
+		// biome-ignore lint/correctness/useHookAtTopLevel: called unconditionally on every render, in the same order; the try only absorbs the throw outside a Composer.Root.
+		const actions = Composer.useActions();
+		submitTurn = () => actions.submit();
+	} catch {
+		submitTurn = null;
+	}
+
 	const releaseMic = useCallback(() => {
 		if (micOwner === micTokenRef.current) micOwner = null;
 	}, []);
@@ -234,7 +247,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 		if (!cancelledRef.current) setState("idle");
 	}, [releaseMic, stopStream]);
 
-	const transcribeSegment = async (blob: Blob) => {
+	const transcribeSegment = async (blob: Blob, sendTurn: boolean) => {
 		if (blob.size === 0) {
 			if (!cancelledRef.current) setError("No audio was recorded.");
 			return;
@@ -254,7 +267,10 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 				const data = (await res.json()) as { text?: unknown };
 				const text = typeof data.text === "string" ? data.text : "";
 				if (cancelledRef.current) return;
-				if (text) insert(text);
+				if (text) {
+					insert(text);
+					if (sendTurn) submitTurn?.();
+				}
 			}
 		} catch {
 			if (!cancelledRef.current) {
@@ -264,8 +280,8 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 	};
 
 	/** Segments transcribe in the order spoken, while capture of the next is already running. */
-	const enqueueSegment = (blob: Blob) => {
-		queueRef.current = queueRef.current.then(() => transcribeSegment(blob));
+	const enqueueSegment = (blob: Blob, sendTurn: boolean) => {
+		queueRef.current = queueRef.current.then(() => transcribeSegment(blob, sendTurn));
 	};
 
 	const analyserLevel = (): number => {
@@ -352,7 +368,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
 			chunksRef.current = [];
 			if (recorder.state !== "inactive") recorder.stop();
-			enqueueSegment(blob);
+			enqueueSegment(blob, true);
 			if (loopRef.current && !cancelledRef.current && !beginSegment()) {
 				setError("Recording failed — please try again.");
 				teardown();
@@ -378,7 +394,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			// With a detector, a manually stopped silence is nothing to transcribe; without one
 			// (a browser with no AudioContext) whatever was recorded goes as it always did.
 			if (hasDetector && !hadSpeech) return;
-			enqueueSegment(blob);
+			enqueueSegment(blob, false);
 		};
 		return recorder;
 	};
