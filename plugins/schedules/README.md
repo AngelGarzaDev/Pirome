@@ -4,7 +4,7 @@ Scheduled prompts for a session: one-shot, interval and cron jobs that deliver a
 at the due time, even when nobody has the session open.
 
 A **job** (`pirome.schedules.job`) is a thing living in the session it fires in: make one there (its Editor may —
-people in the session's Settings, or its agents with this kind's tools), and its prompt is delivered to that
+ask the session's agent, which makes it with this kind's tools), and its prompt is delivered to that
 session's main agent at each due time as an input by this plugin (`<sender kind="plugin" plugin="pirome.schedules">`),
 queued behind work under way. Read sees the job and its run history, Edit shapes and pauses it, Run fires it now.
 
@@ -16,7 +16,8 @@ queued behind work under way. Read sees the job and its run history, Edit shapes
 
 Ask the session's agent in plain words; it manages jobs with its `pirome__schedules__job` tools (`make`, `read`,
 `configure`, `set-enabled`, `run-now`, `history`). A job's prompt runs unattended under the session's own roles:
-write it self-contained, and review a job before enabling it, as you would any trusted automation.
+write it self-contained, and review a job before enabling it, as you would any trusted automation. There is no
+make/configure form for people yet: the agent's tools are the way in.
 
 ## How it fires
 
@@ -28,8 +29,9 @@ are rows beside it, newest first in `history`.
 
 When the due time passed while the schedule was not running, a job's `missed` policy decides: `catch_up_one`
 (the default) fires once now and resumes at the next future time; `skip` advances without firing. `maxRuns`
-and `expiresAt` bound a job; at either bound it retires without delivering. A delivery the session refuses
-stands the job down with the error recorded, rather than retrying it forever.
+and `expiresAt` bound a job; at either bound it retires without delivering — a manual Run now past a bound
+still delivers once, then retires. A delivery the session refuses stands the job down with the error recorded,
+rather than retrying it forever. A failed schedule check is reported and retried, never left silently dead.
 
 ## Taken, and refused
 
@@ -51,6 +53,8 @@ Inspired by the Pi coding agent's prompt schedulers (`pi.dev/packages`: `pi-sche
   a prompt whose execution it delegates, or fire into the main conversation and let it delegate.
 
 ## Develop
+
+From the repository root (the plugin has no `package.json` of its own):
 
 ```sh
 npm install --ignore-scripts

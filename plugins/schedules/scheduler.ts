@@ -6,39 +6,78 @@
 // rather than retrying it forever.
 import {
 	type Context,
+	type EpochMs,
 	epochNow,
 	type FacetHost,
 	type Host,
 	invalid,
+	NO_TIME,
 	type PiRoamPrincipal,
 	type Reference,
+	reportError,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { CheckSchedule } from "@earendil-works/pi-roam/v1/server/providers";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { JobStatus } from "./contract.ts";
+import { messages } from "./messages.ts";
 import type { JobRow } from "./own.server.ts";
 import { Scheduler, SchedulesStore } from "./own.server.ts";
 import { schedulesPlugin } from "./plugin.ts";
 import { advanceAfterDue, nextAfter } from "./schedule.ts";
 
+/** How long after a failed check the scheduler looks again: a transient failure must not stop every job. */
+export const RETRY_MS = 60_000;
+
+/** The store reads one check pass needs. */
+type CheckStore = Pick<Reference<typeof SchedulesStore>, "due" | "earliest">;
+
+/**
+ * One schedule check: fire every due job (re-reading until none remain), then wait for the earliest next.
+ * A failure nobody awaits is reported and retried after `RETRY_MS` instead of ending the loop: `CheckSchedule`
+ * exits when its check throws, and one transient throw (a job deleted mid-delivery, say) must not silence
+ * every other job until a restart. Exported for its test.
+ */
+export async function runScheduleCheck(
+	store: CheckStore,
+	timers: Pick<CheckSchedule, "dueAt">,
+	fireDue: (row: JobRow, ctx: Context) => Promise<unknown>,
+	ctx: Context,
+): Promise<void> {
+	try {
+		for (;;) {
+			const due = await store.due({ now: epochNow() }, ctx);
+			if (due.length === 0) break;
+			await fireDue(due[0]!, ctx);
+		}
+		const next = await store.earliest({}, ctx);
+		timers.dueAt(next === null ? Number.POSITIVE_INFINITY : next.nextRunAt);
+	} catch (error) {
+		if (ctx.abortSignal?.aborted) throw error;
+		reportError("schedules: the schedule check failed", error, ctx);
+		timers.dueAt(epochNow() + RETRY_MS);
+	}
+}
+
 /** Serves `Scheduler` on `host`. */
 export function serveScheduler(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(Scheduler, (_params, self) => {
 		const store = self.get(SchedulesStore, {});
-		const serverHost = self.registry(ServerRuntime).value.host;
+		// The registry handle, read at each delivery: a value cached here would keep an older generation's host.
+		const runtime = self.registry(ServerRuntime);
 		const timers = new CheckSchedule();
 		timers.dueAt(0); // the first look is at once: whatever came due while off is handled by the missed policy
 		self.onLive(async (ctx) => {
-			await timers.run(async (ctx) => {
-				for (;;) {
-					const due = await store.due({ now: epochNow() }, ctx);
-					if (due.length === 0) break;
-					await fire(serverHost, store, due[0]!, ctx, "due");
-				}
-				const next = await store.earliest({}, ctx);
-				timers.dueAt(next === null ? Number.POSITIVE_INFINITY : next.nextRunAt);
-			}, ctx);
+			await timers.run(
+				(checkCtx) =>
+					runScheduleCheck(
+						store,
+						timers,
+						(row, fireCtx) => fire(runtime.value.host, store, row, fireCtx, "due"),
+						checkCtx,
+					),
+				ctx,
+			);
 		});
 		return {
 			wake: async (_args, _ctx) => {
@@ -47,8 +86,10 @@ export function serveScheduler(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			fireNow: async ({ job }, ctx) => {
 				const row = await store.one({ job }, ctx);
-				if (row === null) throw invalid("args", `schedules: job ${job} has no row`);
-				return fire(serverHost, store, row, ctx, "now");
+				if (row === null) {
+					throw invalid("args", `schedules: job ${job} has no row`, { message: messages.message("noRow") });
+				}
+				return fire(runtime.value.host, store, row, ctx, "now");
 			},
 		};
 	});
@@ -78,7 +119,7 @@ async function fire(
 	const storeCtx = ctx;
 	// Bounds first: an expired or run-out job retires without a delivery (a manual run still fires, see below).
 	if (mode === "due") {
-		if (row.expiresAt > 0 && now > row.expiresAt) {
+		if (row.expiresAt > NO_TIME && now > row.expiresAt) {
 			return retire(store, row, ctx, now, "expired");
 		}
 		if (row.maxRuns > 0 && row.runCount >= row.maxRuns) {
@@ -104,7 +145,7 @@ async function fire(
 				due,
 				ok: false,
 				error: "skipped: its due time passed while the schedule was not running",
-				nextRunAt: advance.nextRunAt ?? 0,
+				nextRunAt: advance.nextRunAt ?? NO_TIME,
 				status: advance.status,
 				enabled: advance.enabled,
 				runCount: row.runCount,
@@ -137,13 +178,13 @@ async function fire(
 	const runCount = row.runCount + 1;
 	if (!ok) {
 		return store.fired(
-			{ job: row.job, at: now, due, ok, error, nextRunAt: 0, status: "error", enabled: false, runCount },
+			{ job: row.job, at: now, due, ok, error, nextRunAt: NO_TIME, status: "error", enabled: false, runCount },
 			storeCtx,
 		);
 	}
 	// A manual run past a bound retires the job after delivery; a due run's bounds were checked above.
 	let { status, enabled } = advance;
-	if (row.expiresAt > 0 && now > row.expiresAt) {
+	if (row.expiresAt > NO_TIME && now > row.expiresAt) {
 		status = "expired";
 		enabled = false;
 	} else if (row.maxRuns > 0 && runCount >= row.maxRuns) {
@@ -157,7 +198,7 @@ async function fire(
 			due,
 			ok,
 			error,
-			nextRunAt: enabled ? (advance.nextRunAt ?? 0) : 0,
+			nextRunAt: enabled ? (advance.nextRunAt ?? NO_TIME) : NO_TIME,
 			status,
 			enabled,
 			runCount,
@@ -167,7 +208,7 @@ async function fire(
 }
 
 /** Retires a job at a bound: no delivery, the standing recorded as its last run. */
-async function retire(store: Fired, row: JobRow, ctx: Context, now: number, status: JobStatus): Promise<JobRow> {
+async function retire(store: Fired, row: JobRow, ctx: Context, now: EpochMs, status: JobStatus): Promise<JobRow> {
 	return store.fired(
 		{
 			job: row.job,
@@ -175,7 +216,7 @@ async function retire(store: Fired, row: JobRow, ctx: Context, now: number, stat
 			due: row.nextRunAt,
 			ok: false,
 			error: status === "expired" ? "its end passed" : "its run limit was reached",
-			nextRunAt: 0,
+			nextRunAt: NO_TIME,
 			status,
 			enabled: false,
 			runCount: row.runCount,

@@ -24,5 +24,11 @@ export const messages = schedulesPlugin.messages({
 		everyMs: (text: string) => `every ${text}`,
 		onceAt: (at: string) => `once, ${at}`,
 		cron: (expr: string, tz: string) => `${expr} (${tz})`,
+		noRow: "This job has no stored row",
+		badEndTime: "The end time must be in the future",
+		badOnce: "A one-shot time must be in the future",
+		badTimezone: (tz: string) => `No such timezone ${tz}`,
+		badCron: (expr: string) => `Not a cron expression: ${expr}`,
+		neverFires: (expr: string) => `This cron expression never fires: ${expr}`,
 	},
 });

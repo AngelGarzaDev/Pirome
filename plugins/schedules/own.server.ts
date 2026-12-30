@@ -1,11 +1,12 @@
 // The schedules store's and scheduler's contracts, for this plugin's server code only. The store is one row per
 // job (its definition and where its runs stand) and one per run, keyed by the job thing's id (its name, links
-// and roles are the things layer's). Zero in a row's time/count column means none. The scheduler is the one
+// and roles are the things layer's). `NO_TIME` in a time column means none. The scheduler is the one
 // live routine that fires due jobs; the kind's methods wake it after every change.
 
 import {
 	arr,
 	bool,
+	EpochMs,
 	int,
 	method,
 	nul,
@@ -20,7 +21,7 @@ import {
 import { JobId, JobRun, JobStatus, Missed, ScheduleSpec } from "./contract.ts";
 import { schedulesPlugin } from "./plugin.ts";
 
-/** A job's row whole, as stored (zero times mean none: the kind's state leaves them out; see server.ts). */
+/** A job's row whole, as stored (`NO_TIME` times mean none: the kind's state leaves them out; see server.ts). */
 export const JobRow = obj({
 	job: JobId,
 	session: SessionId,
@@ -28,10 +29,10 @@ export const JobRow = obj({
 	schedule: ScheduleSpec,
 	missed: Missed,
 	maxRuns: int(),
-	expiresAt: int(),
+	expiresAt: EpochMs,
 	enabled: bool(),
-	nextRunAt: int(),
-	lastRunAt: int(),
+	nextRunAt: EpochMs,
+	lastRunAt: EpochMs,
 	runCount: int(),
 	status: JobStatus,
 	lastError: str(),
@@ -40,21 +41,24 @@ export const JobRow = obj({
 /** A job row (see `JobRow`). */
 export type JobRow = Static<typeof JobRow>;
 
-/** The fields a write replaces on a job's row, beside the next run it recomputes. */
+/**
+ * The fields a write replaces on a job's row. `now` is the call's moment: the store recomputes the next run
+ * and standing from the row as stored inside the same transaction, so a parallel configure and setEnabled
+ * cannot commit a next run derived from a stale read.
+ */
 const JobFields = obj({
+	now: EpochMs,
 	prompt: opt(str()),
 	schedule: opt(ScheduleSpec),
 	missed: opt(Missed),
 	maxRuns: opt(int()),
-	expiresAt: opt(int()),
+	expiresAt: opt(EpochMs),
 	enabled: opt(bool()),
-	nextRunAt: opt(int()),
-	status: opt(JobStatus),
 });
 
 /** The store's members: one job read live, the scheduler's scans, and every write in one commit each. */
 export const SchedulesStore = schedulesPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		/** Every job row, live: `one` a job's row, none while it has none. */
@@ -62,9 +66,9 @@ export const SchedulesStore = schedulesPlugin.local("store", {
 		/** A job's row now; `null`: it has none. */
 		one: method(obj({ job: JobId }), union([JobRow, nul()])),
 		/** The earliest enabled job with a next run; `null`: none. */
-		earliest: method(obj({}), union([obj({ job: JobId, nextRunAt: int() }), nul()])),
+		earliest: method(obj({}), union([obj({ job: JobId, nextRunAt: EpochMs }), nul()])),
 		/** Enabled jobs due at `now`, earliest first (at most 50). */
-		due: method(obj({ now: int() }), arr(JobRow)),
+		due: method(obj({ now: EpochMs }), arr(JobRow)),
 		/** Writes a new job's row whole. */
 		create: method(
 			obj({
@@ -74,9 +78,9 @@ export const SchedulesStore = schedulesPlugin.local("store", {
 				schedule: ScheduleSpec,
 				missed: Missed,
 				maxRuns: int(),
-				expiresAt: int(),
+				expiresAt: EpochMs,
 				enabled: bool(),
-				nextRunAt: int(),
+				nextRunAt: EpochMs,
 				status: JobStatus,
 			}),
 			JobRow,
@@ -90,11 +94,11 @@ export const SchedulesStore = schedulesPlugin.local("store", {
 		fired: method(
 			obj({
 				job: JobId,
-				at: int(),
-				due: int(),
+				at: EpochMs,
+				due: EpochMs,
 				ok: bool(),
 				error: str(),
-				nextRunAt: int(),
+				nextRunAt: EpochMs,
 				status: JobStatus,
 				enabled: bool(),
 				runCount: int(),

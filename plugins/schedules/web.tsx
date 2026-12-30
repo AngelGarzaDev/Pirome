@@ -23,11 +23,13 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 });
 
-/** A duration as people read it: `5m`, `2h`, `1.5d` to a bound of parts. */
+/** A duration as people read it: `30s`, `5m`, `2h`, `1.5d` to a bound of parts. */
 function durationText(ms: number): string {
-	const minute = 60_000;
+	const second = 1_000;
+	const minute = 60 * second;
 	const hour = 60 * minute;
 	const day = 24 * hour;
+	if (ms < minute) return `${Math.round(ms / second)}s`;
 	if (ms < hour) return `${Math.round(ms / minute)}m`;
 	if (ms < day) return `${Math.round((ms / hour) * 10) / 10}h`;
 	return `${Math.round((ms / day) * 10) / 10}d`;
@@ -78,7 +80,9 @@ function JobScreen({ held }: ThingViewProps<typeof JobKind, ["job"]>) {
 				})()}
 			</Text>
 			<Text>
-				{job.nextRunAt === undefined ? t("noNextRun") : t("nextRun", new Date(job.nextRunAt).toLocaleString())}
+				{job.enabled && job.nextRunAt !== undefined
+					? t("nextRun", new Date(job.nextRunAt).toLocaleString())
+					: t("noNextRun")}
 			</Text>
 			{job.lastRunAt !== undefined ? <Text>{t("lastRun", new Date(job.lastRunAt).toLocaleString())}</Text> : null}
 			<Text>{`${t("runsOf", job.runCount)} · ${statusText}`}</Text>
