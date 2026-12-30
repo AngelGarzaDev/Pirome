@@ -135,7 +135,7 @@ export const CredentialKind = githubPlugin.thing("credential", {
 		signInAgain: method(obj({ attempt: AttemptId })),
 		/** Reads one paired repository: its full name, description, default branch and open issue count. */
 		readRepo: method(obj({ repo: RepoRef }), RepoInfo),
-		/** Lists a paired repository's issues and pull requests (`state`: open, closed or all). */
+		/** Lists a paired repository's issues and pull requests (`state`: open, closed or all; at most 30). */
 		listIssues: method(obj({ repo: RepoRef, state: oneOf("open", "closed", "all") }), arr(IssueInfo)),
 		/** Opens an issue, or a pull request (`head` into `base`, defaulting to the repository's default branch). */
 		open: method(

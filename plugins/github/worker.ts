@@ -3,8 +3,8 @@
 // side. The push tool is gated: its hook shows a person the proposal's exact commits and files (raised from
 // the call, rc-approvals' pattern) and parks the call until answered. A bundle is made with the model's own
 // bash (`git bundle create`, no credential involved) and read here from the session's folder.
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	arr,
 	type Context,
@@ -40,7 +40,8 @@ import {
 import {
 	BUNDLE_MAX,
 	Closed,
-	type CredentialId,
+	// The credential argument's own schema (the branded id), so a tool's parameters validate, not cast.
+	CredentialId,
 	CredentialKind,
 	IssueInfo,
 	Merged,
@@ -79,13 +80,13 @@ function readRepo() {
 	return defineTool({
 		name: "read-repo",
 		description: `Reads one repository a GitHub credential serves (${FROM}). Answers its full name, description, default branch and open issue count.`,
-		parameters: obj({ credential: str({ min: 1 }), repo: RepoRef }),
+		parameters: obj({ credential: CredentialId, repo: RepoRef }),
+		replay: "safe",
 		structuredOutputSchema: RepoInfo,
 		execute: async ({ credential, repo }, _api, context) =>
 			answered(
 				await chord(
-					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).readRepo({ repo }, ctx),
+					async (ctx) => (await getThingWith(CredentialKind, credential, "use", ctx)).readRepo({ repo }, ctx),
 					context,
 				),
 			),
@@ -96,16 +97,14 @@ function listIssues() {
 	return defineTool({
 		name: "list-issues",
 		description: `Lists a paired repository's issues and pull requests (${FROM}). Answers number, title, kind, state and address for each (at most 30).`,
-		parameters: obj({ credential: str({ min: 1 }), repo: RepoRef, state: oneOf("open", "closed", "all") }),
+		parameters: obj({ credential: CredentialId, repo: RepoRef, state: oneOf("open", "closed", "all") }),
+		replay: "safe",
 		structuredOutputSchema: arr(IssueInfo),
 		execute: async ({ credential, repo, state }, _api, context) =>
 			answered(
 				await chord(
 					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).listIssues(
-							{ repo, state },
-							ctx,
-						),
+						(await getThingWith(CredentialKind, credential, "use", ctx)).listIssues({ repo, state }, ctx),
 					context,
 				),
 			),
@@ -117,7 +116,7 @@ function open() {
 		name: "open",
 		description: `Opens an issue, or a pull request (kind "pr" needs head; base defaults to the repository's default branch), on a paired repository (${FROM}). Answers its number and address.`,
 		parameters: obj({
-			credential: str({ min: 1 }),
+			credential: CredentialId,
 			repo: RepoRef,
 			kind: oneOf("issue", "pr"),
 			title: str({ min: 1, max: 256 }),
@@ -130,7 +129,7 @@ function open() {
 			answered(
 				await chord(
 					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).open(
+						(await getThingWith(CredentialKind, credential, "use", ctx)).open(
 							{
 								repo,
 								kind,
@@ -152,7 +151,7 @@ function close() {
 		name: "close",
 		description: `Closes an issue or pull request on a paired repository (${FROM}). Answers its number and state.`,
 		parameters: obj({
-			credential: str({ min: 1 }),
+			credential: CredentialId,
 			repo: RepoRef,
 			kind: oneOf("issue", "pr"),
 			number: int({ min: 1 }),
@@ -162,10 +161,7 @@ function close() {
 			answered(
 				await chord(
 					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).close(
-							{ repo, kind, number },
-							ctx,
-						),
+						(await getThingWith(CredentialKind, credential, "use", ctx)).close({ repo, kind, number }, ctx),
 					context,
 				),
 			),
@@ -177,7 +173,7 @@ function merge() {
 		name: "merge",
 		description: `Merges an open pull request on a paired repository (${FROM}). Answers whether it merged and the merge commit.`,
 		parameters: obj({
-			credential: str({ min: 1 }),
+			credential: CredentialId,
 			repo: RepoRef,
 			number: int({ min: 1 }),
 			mergeMethod: oneOf("merge", "squash", "rebase"),
@@ -188,7 +184,7 @@ function merge() {
 			answered(
 				await chord(
 					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).merge(
+						(await getThingWith(CredentialKind, credential, "use", ctx)).merge(
 							{ repo, number, mergeMethod, ...(sha === undefined ? {} : { sha }) },
 							ctx,
 						),
@@ -203,7 +199,7 @@ function proposePush(locationOf: LocationOf) {
 		name: "propose-push",
 		description: `Proposes pushing one branch of a paired repository (main or agent/<name>-<task> only, fast-forward only). First commit your work, bundle that branch alone with bash (git bundle create <path> <branch>), and pass its path relative to the session's folder. Answers tip, remote tip, commits and files; nothing pushes until the push tool's proposal is approved (${FROM}). Never push with bash: it has no token.`,
 		parameters: obj({
-			credential: str({ min: 1 }),
+			credential: CredentialId,
 			repo: RepoRef,
 			branch: str({ min: 1, max: 80 }),
 			bundlePath: str({ min: 1, max: 1000 }),
@@ -215,24 +211,33 @@ function proposePush(locationOf: LocationOf) {
 			if (folder === undefined)
 				throw invalid("args", "github: this conversation works nowhere, so there is no checkout to bundle");
 			const path = isAbsolute(bundlePath) ? resolve(bundlePath) : resolve(join(folder, bundlePath));
-			if (relative(resolve(folder), path).startsWith("..")) {
+			// Segment-aware containment: a `..foo` file inside the folder is inside; `..` only escapes as a
+			// whole segment (or an absolute relative result on another drive).
+			const rel = relative(resolve(folder), path);
+			if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
 				throw invalid("args", "github: the bundle must be inside the session's folder");
 			}
+			const noBundle = () =>
+				invalid(
+					"args",
+					`github: no bundle at ${bundlePath} — make one with bash first (git bundle create ${bundlePath} ${branch})`,
+				);
+			// Stat before reading: an oversized bundle is refused without ever loading it whole.
+			const info = await stat(path).catch(() => undefined);
+			if (info === undefined) throw noBundle();
+			if (info.size > BUNDLE_MAX) throw invalid("args", "github: that bundle is too large to propose (over 32 MB)");
 			let bundle: Uint8Array;
 			try {
 				bundle = await readFile(path);
 			} catch {
-				throw invalid(
-					"args",
-					`github: no bundle at ${bundlePath} — make one with bash first (git bundle create ${bundlePath} ${branch})`,
-				);
+				throw noBundle();
 			}
 			if (bundle.length > BUNDLE_MAX)
 				throw invalid("args", "github: that bundle is too large to propose (over 32 MB)");
 			return answered(
 				await chord(
 					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).proposePush(
+						(await getThingWith(CredentialKind, credential, "use", ctx)).proposePush(
 							{ repo, branch, bundle },
 							ctx,
 						),
@@ -247,13 +252,12 @@ function push() {
 	return defineTool({
 		name: "push",
 		description: `Pushes a proposePush proposal to GitHub once a person approves its exact commits and files (the call waits for their answer). Bash cannot push: it has no token (${FROM}).`,
-		parameters: obj({ credential: str({ min: 1 }), proposal: str({ min: 1 }) }),
+		parameters: obj({ credential: CredentialId, proposal: str({ min: 1 }) }),
 		structuredOutputSchema: obj({ message: str() }),
 		execute: async ({ credential, proposal }, _api, context) =>
 			answered(
 				await chord(
-					async (ctx) =>
-						(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).push({ proposal }, ctx),
+					async (ctx) => (await getThingWith(CredentialKind, credential, "use", ctx)).push({ proposal }, ctx),
 					context,
 				),
 			),
@@ -298,20 +302,21 @@ function approved({ status, result }: RequestSettledValue): boolean {
 const pushGate = hook(ToolTask, {
 	beforeTool: async (call, api, context) => {
 		if (call.name !== PUSH_TOOL) return undefined;
-		const credential = typeof call.arguments.credential === "string" ? call.arguments.credential : "";
+		const credentialId = typeof call.arguments.credential === "string" ? call.arguments.credential : "";
+		const credential = credentialId as CredentialId;
 		const proposalId = typeof call.arguments.proposal === "string" ? call.arguments.proposal : "";
-		if (credential === "" || proposalId === "")
+		if (credentialId === "" || proposalId === "")
 			return { block: "github push: name the credential and the proposal." };
 		const asked = await api.memo<Asked>(ASKED, context);
-		const settled = asked === undefined ? undefined : await api.readSignal(RequestSettled, asked.request, context);
-		if (settled?.kind === "value")
-			return approved(settled.value) ? undefined : { block: "github push: the push was not approved." };
-		// Not answered (or not asked) yet: show this proposal, keyed whole — another proposal is another question.
+		// The proposal is read and keyed whole on every pass, before any settled pass: another proposal is
+		// another question, and an approval is for the proposal a person was shown — one that changed under
+		// the same call (rewritten arguments, a re-proposed tip) blocks even if the old question was settled
+		// yes. The settled check below then decides only this exact proposal.
 		let summary: Static<typeof PushProposal>;
 		try {
 			summary = await chord(
 				async (ctx) =>
-					(await getThingWith(CredentialKind, credential as CredentialId, "use", ctx)).proposalSummary(
+					(await getThingWith(CredentialKind, credential, "use", ctx)).proposalSummary(
 						{ proposal: proposalId },
 						ctx,
 					),
@@ -324,6 +329,9 @@ const pushGate = hook(ToolTask, {
 		if (asked !== undefined && asked.key !== key) {
 			return { block: "github push: the proposal changed after a person was asked about it. Propose it again." };
 		}
+		const settled = asked === undefined ? undefined : await api.readSignal(RequestSettled, asked.request, context);
+		if (settled?.kind === "value")
+			return approved(settled.value) ? undefined : { block: "github push: the push was not approved." };
 		const text = summaryText(summary);
 		if (text.length > SUMMARY_MAX) {
 			return { block: "github push: this proposal is too long to show a person whole. Push a smaller branch." };

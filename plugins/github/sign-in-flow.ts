@@ -30,7 +30,7 @@ export const credentialFlow: CredentialFlow = {
 			throw new Refusal("That does not look like a token. Paste the token itself, with no spaces.");
 		}
 		interaction.signal.throwIfAborted();
-		await verifyToken(token);
+		await verifyToken(token, fetch, interaction.signal);
 		const credential = { type: "api_key", key: token };
 		return credential as unknown as JsonValue;
 	},

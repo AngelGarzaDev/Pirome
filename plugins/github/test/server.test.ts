@@ -2,11 +2,13 @@
 // `making`, the thing shows its repositories and login but never a token, an unpaired repository is refused,
 // `signInAgain` replaces the token, and removing the credential takes its secret with it.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
@@ -21,6 +23,7 @@ import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import {
 	owner as machineOwner,
 	type PagePerson,
+	refused,
 	type TestServer,
 	testServer,
 	within,
@@ -135,6 +138,58 @@ describe("a GitHub credential", () => {
 			const ref = await ctx.get(CredentialKind.contract, { workspace: workspace as never, thing });
 			await until(ref.repos!, (v) => Array.isArray(v) && v.length === 2, within("the paired repositories", ctx));
 		});
+	});
+
+	it("stamps the proposal id, refuses a gone proposal by its key, and re-checks pairing at push", async () => {
+		const { thing, workspace } = await makeCredential("tok-test-value", ["octo/repo"]);
+		// A one-branch bundle of a temp repo, as an agent's bash would make it in its checkout.
+		const dir = await mkdtemp(join(tmpdir(), "pirome-github-server-test-"));
+		try {
+			const exec = promisify(execFile);
+			const git = async (args: string[]) =>
+				String(
+					(
+						await exec("git", [
+							"-C",
+							join(dir, "repo"),
+							"-c",
+							"user.name=Test",
+							"-c",
+							"user.email=test@example.com",
+							...args,
+						])
+					).stdout,
+				).trim();
+			const exec0 = promisify(execFile);
+			await exec0("git", ["init", "-q", "-b", "main", join(dir, "repo")]);
+			await writeFile(join(dir, "repo", "existing.txt"), "base\n");
+			await git(["add", "."]);
+			await git(["commit", "-q", "-m", "base"]);
+			await git(["checkout", "-q", "-b", "agent/test-server"]);
+			await writeFile(join(dir, "repo", "added.txt"), "branch work\n");
+			await git(["add", "."]);
+			await git(["commit", "-q", "-m", "branch work"]);
+			const bundlePath = join(dir, "push.bundle");
+			await git(["bundle", "create", bundlePath, "agent/test-server"]);
+			const bundle = await readFile(bundlePath);
+
+			await asServer(async (ctx) => {
+				const ref = await ctx.get(CredentialKind.contract, { workspace: workspace as never, thing });
+				const use = withTicks(ref, "use")!;
+				const proposed = await use.proposePush({ repo: "octo/repo", branch: "agent/test-server", bundle }, ctx);
+				assert.ok(proposed.id.length > 0, "the answered proposal carries its id");
+				const summary = await use.proposalSummary({ proposal: proposed.id }, ctx);
+				assert.equal(summary.id, proposed.id, "the kept summary carries the same id");
+				assert.equal(summary.tip, proposed.tip);
+				await refused(use.proposalSummary({ proposal: "never-existed" }, ctx), "invalid", "proposalGone");
+				// Unpairing after the proposal stops the push at push time, before anything is pushed.
+				const configure = withTicks(ref, "configure")!;
+				await configure.setRepos({ repos: [] }, ctx);
+				await refused(use.push({ proposal: proposed.id }, ctx), "invalid", "repoNotPaired");
+			});
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("takes its secret with it when removed", async () => {
