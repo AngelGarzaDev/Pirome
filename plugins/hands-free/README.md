@@ -41,8 +41,12 @@ per-answer Listen buttons — is gone.
   stretch is never sent as a turn on its own. While a reply is being read aloud, captured
   audio is dropped — the turns take turns — and listening resumes when the
   reply ends, with one exception: talk over the reply — even while its next
-  clip is still being generated — and it stops (barge-in), generation included,
-  and what you said becomes the following turn. Barge-in only arms when the
+  clip is still being generated — and it pauses (barge-in), generation included,
+  and what you said becomes the following turn. The pause is tentative: if what
+  you said turns out to be noise (it transcribes to nothing, or is discarded as
+  a blip), the reply resumes where it left off instead of staying stopped.
+  Detection is adaptive — it measures the speakers' own level during playback
+  and requires your speech well above it — and barge-in only arms when the
   browser confirms echo cancellation actually applied to the mic, so the reply's
   own voice can never trigger it; where that cannot be confirmed, plain
   turn-taking stays. Each dictated turn that is sent also tells the agent hands-free

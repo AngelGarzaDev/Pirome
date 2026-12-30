@@ -964,7 +964,7 @@ it("clears a dictation failure alert when a later segment transcribes", async ()
  * fetch stays in flight for a while (ignoring its signal) so the play attempt — and its registered
  * interrupt — stay alive through the level rise. (Stand-ins replay mounts and cancel mount-effect
  * playback itself, so what is observable is the recovery: barged speech transcribed and sent.) */
-async function bargeRig(echoCancellation: boolean) {
+async function bargeRig(echoCancellation: boolean, transcribeText = "next turn") {
 	const inserted: string[] = [];
 	const p = await startPage(true);
 	installBargeMic(echoCancellation);
@@ -981,10 +981,12 @@ async function bargeRig(echoCancellation: boolean) {
 	URL.revokeObjectURL = () => {};
 	const dictated: string[] = [];
 	const transcribedBodies: string[] = [];
+	let speakCalls = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	Object.assign(globalThis, {
 		fetch: async (url: unknown, init?: { body?: unknown }) => {
 			if (String(url).includes("speak")) {
+				speakCalls += 1;
 				return await new Promise((resolve) => {
 					timer = setTimeout(() => {
 						resolve({ ok: true, status: 200, blob: async () => new Blob(["audio"]) });
@@ -997,7 +999,7 @@ async function bargeRig(echoCancellation: boolean) {
 				return { ok: true, status: 200, json: async () => ({ sent: true }) };
 			}
 			if (init?.body instanceof Blob) transcribedBodies.push(await init.body.text());
-			return { ok: true, status: 200, json: async () => ({ text: "next turn" }) };
+			return { ok: true, status: 200, json: async () => ({ text: transcribeText }) };
 		},
 	});
 	const restore = () => {
@@ -1010,7 +1012,7 @@ async function bargeRig(echoCancellation: boolean) {
 		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
 		Object.assign(globalThis, { MediaRecorder: prevRecorder });
 	};
-	return { p, inserted, restore, dictated, transcribedBodies };
+	return { p, inserted, restore, dictated, transcribedBodies, speakCalls: () => speakCalls };
 }
 
 async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: string): Promise<void> {
@@ -1069,6 +1071,33 @@ it("barge-in: speech over a loading/playing reply is kept, transcribed and sent 
 			rig.transcribedBodies[0]?.startsWith("HEADER"),
 			`segment lost its header: ${JSON.stringify(rig.transcribedBodies)}`,
 		);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		restore();
+	}
+});
+
+it("barge-in held reply resumes when the barged speech transcribes to nothing", async () => {
+	const rig = await bargeRig(true, "");
+	const { p, inserted, restore } = rig;
+	try {
+		await renderBargeFoot(p, inserted, "barge-answer-3");
+		installBargeMic(true);
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Dictate" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		const callsBefore = rig.speakCalls();
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		FakeAnalyser.level = 0;
+		// The segment ends, transcribes to nothing, and the held reply resumes: a new speech fetch.
+		const deadline = Date.now() + 8000;
+		while (rig.speakCalls() <= callsBefore && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.ok(rig.speakCalls() > callsBefore, `speakCalls=${rig.speakCalls()} before=${callsBefore}`);
+		assert.deepEqual(rig.dictated, []);
 		assert.deepEqual(p.errors, []);
 	} finally {
 		restore();
