@@ -1,23 +1,21 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { messages } from "../messages.ts";
 import {
 	buildSpeakRequest,
 	buildTranscribeRequest,
-	cleanSettings,
-	DEFAULT_SETTINGS,
 	deliverTurnNote,
 	endpointFor,
 	HANDS_FREE_TURN_NOTE,
-	isOverconstrainedError,
-	microphoneConstraintAttempts,
-	newNoteRequestId,
-	pickRecordingMime,
 	resolveSecretRef,
-	speechErrorText,
-	upstreamErrorText,
-	VadSegmenter,
-} from "../speech-client.ts";
+} from "../own.server.ts";
+import { cleanSettings, DEFAULT_SETTINGS, newNoteRequestId, speechErrorMessage, upstreamErrorText } from "../own.ts";
+import { isOverconstrainedError, microphoneConstraintAttempts, pickRecordingMime, VadSegmenter } from "../vad.ts";
 
+/** A speech failure as the page shows it: the catalog message rendered in English. */
+function shown(what: "Transcription" | "Read-aloud", status: number, body: string): string {
+	return messages.render(speechErrorMessage(what, status, body));
+}
 describe("settings validation", () => {
 	it("fills model and voice defaults and trims values", () => {
 		const clean = cleanSettings({
@@ -168,7 +166,7 @@ describe("upstream error text", () => {
 describe("speech error text for the page", () => {
 	it("shows the server's reason on a speech failure", () => {
 		assert.equal(
-			speechErrorText(
+			shown(
 				"Transcription",
 				502,
 				"Could not reach the speech-to-text service at 10.0.0.2:8093 — check Settings → Speech and that the service is running.",
@@ -178,28 +176,22 @@ describe("speech error text for the page", () => {
 	});
 
 	it("names setup and sign-in instead of a proxy's bare words", () => {
-		assert.equal(
-			speechErrorText("Transcription", 409, "Conflict"),
-			"Set up speech services first in Settings → Speech.",
-		);
-		assert.equal(speechErrorText("Transcription", 403, "Forbidden"), "You must be signed in to dictate.");
-		assert.equal(
-			speechErrorText("Read-aloud", 403, "Forbidden"),
-			"You must be signed in to hear replies read aloud.",
-		);
+		assert.equal(shown("Transcription", 409, "Conflict"), "Set up speech services first in Settings → Speech.");
+		assert.equal(shown("Transcription", 403, "Forbidden"), "You must be signed in to dictate.");
+		assert.equal(shown("Read-aloud", 403, "Forbidden"), "You must be signed in to hear replies read aloud.");
 	});
 
 	it("says the sign-in was refused on a 401", () => {
 		assert.equal(
-			speechErrorText("Transcription", 401, "Unauthorized"),
+			shown("Transcription", 401, "Unauthorized"),
 			"Your sign-in was not accepted — reload the page and sign in again.",
 		);
 	});
 
 	it("falls back plainly when the server sent no reason", () => {
-		assert.equal(speechErrorText("Transcription", 502, ""), "Transcription failed — please try again.");
-		assert.equal(speechErrorText("Transcription", 400, ""), "No usable audio was recorded — please try again.");
-		assert.equal(speechErrorText("Read-aloud", 404, ""), "Read-aloud failed (status 404) — please try again.");
+		assert.equal(shown("Transcription", 502, ""), "Transcription failed — please try again.");
+		assert.equal(shown("Transcription", 400, ""), "No usable audio was recorded — please try again.");
+		assert.equal(shown("Read-aloud", 404, ""), "Read-aloud failed (status 404) — please try again.");
 	});
 });
 

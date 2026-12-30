@@ -1,8 +1,10 @@
 import {
 	BACKGROUND_CONTEXT,
+	type Ctx,
 	contribute,
 	defineFacet,
 	type Host,
+	invalid,
 	method,
 	type PiRoamPrincipal,
 	reportError,
@@ -10,27 +12,32 @@ import {
 	str,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { Http, type HttpResponse, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+	Http,
+	type HttpRequest,
+	type HttpResponse,
+	ServerRuntime,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { SpeechKind, SpeechSettings, TurnNote } from "./contract.ts";
-import { handsFreePlugin } from "./plugin.ts";
+import { messages } from "./messages.ts";
 import {
 	buildSpeakRequest,
 	buildTranscribeRequest,
-	cleanSettings,
-	DEFAULT_SETTINGS,
 	deliverTurnNote,
 	HANDS_FREE_TURN_NOTE,
 	resolveSecretRef,
-	type SpeechSettingsValue,
-	upstreamErrorText,
-} from "./speech-client.ts";
+} from "./own.server.ts";
+import { cleanSettings, DEFAULT_SETTINGS, type SpeechSettingsValue, upstreamErrorText } from "./own.ts";
+import { handsFreePlugin } from "./plugin.ts";
 
 const SettingsDoc = handsFreePlugin.document("settings", {
 	schema: SpeechSettings,
 	version: 1,
 	initial: () => ({ ...DEFAULT_SETTINGS }),
 	persist: true,
+	// One small value: a checkpoint each time keeps it a single row.
 	checkpointWhen: () => true,
 });
 
@@ -60,10 +67,7 @@ type SettingsReader = {
 const MAX_CLIP_BYTES = 25 * 1024 * 1024;
 const MAX_SPEAK_BODY_BYTES = 64 * 1024;
 
-async function readBody(
-	request: { body: (max: number) => AsyncIterable<Uint8Array> },
-	max: number,
-): Promise<Uint8Array> {
+async function readBody(request: HttpRequest, max: number): Promise<Uint8Array> {
 	const parts: Uint8Array[] = [];
 	let total = 0;
 	for await (const chunk of request.body(max)) {
@@ -101,20 +105,13 @@ function isTimeout(error: unknown): boolean {
 	return error instanceof Error && error.name === "TimeoutError";
 }
 
-function requestContentType(request: unknown): string {
-	const headers = (request as { headers?: Headers }).headers;
-	return headers?.get("content-type") ?? "audio/webm";
+function requestContentType(request: HttpRequest): string {
+	return request.headers.get("content-type") ?? "audio/webm";
 }
 
-async function transcribe(
-	request: { body: (max: number) => AsyncIterable<Uint8Array> },
-	speech: SettingsReader,
-	ctx: { principal?: { kind?: string } },
-): Promise<HttpResponse> {
-	if (ctx.principal?.kind !== "person") {
-		return { kind: "error", status: 403, message: "You must be signed in to dictate." };
-	}
-	const settings: SpeechSettingsValue = {
+/** The settings whole, read live from the store at request time (never a cached copy). */
+function settingsOf(speech: SettingsReader): SpeechSettingsValue {
+	return {
 		sttUrl: speech.sttUrl.value,
 		sttModel: speech.sttModel.value,
 		ttsUrl: speech.ttsUrl.value,
@@ -122,6 +119,70 @@ async function transcribe(
 		ttsVoice: speech.ttsVoice.value,
 		apiKeyRef: speech.apiKeyRef.value,
 	};
+}
+
+/** The upstream call's signal: the caller's abort (a disconnect, a stop) or the 60-second timeout, whichever first. */
+function upstreamSignal(ctx: Ctx): AbortSignal {
+	const timeout = AbortSignal.timeout(60_000);
+	return ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, timeout]) : timeout;
+}
+
+/** Bounds on what an upstream speech answer may bring home before it is read whole. */
+const MAX_REPLY_TEXT_BYTES = 64 * 1024;
+const MAX_TRANSCRIBE_REPLY_BYTES = 1024 * 1024;
+const MAX_AUDIO_REPLY_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Reads an upstream body whole, bounded: a declared length past `max`, or a streamed total past it, refuses
+ * (a `RangeError`) instead of bringing the whole thing home first. Response fakes without a stream fall back
+ * to `arrayBuffer()` and the same bound applied after.
+ */
+async function readUpstream(res: Response, max: number): Promise<Uint8Array> {
+	const declared = Number(res.headers.get("content-length") ?? "");
+	if (Number.isFinite(declared) && declared > max) throw new RangeError("upstream body too large");
+	if (res.body === null) {
+		const buf = new Uint8Array(await res.arrayBuffer());
+		if (buf.length > max) throw new RangeError("upstream body too large");
+		return buf;
+	}
+	const reader = res.body.getReader();
+	const parts: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.length;
+			if (total > max) throw new RangeError("upstream body too large");
+			parts.push(value);
+		}
+	} catch (error) {
+		void reader.cancel().catch(() => {});
+		throw error;
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const part of parts) {
+		out.set(part, offset);
+		offset += part.length;
+	}
+	return out;
+}
+
+/** An upstream error body's text, bounded (empty when it cannot be read or is past the bound). */
+async function upstreamText(res: Response): Promise<string> {
+	try {
+		return new TextDecoder().decode(await readUpstream(res, MAX_REPLY_TEXT_BYTES));
+	} catch {
+		return "";
+	}
+}
+
+async function transcribe(request: HttpRequest, speech: SettingsReader, ctx: Ctx): Promise<HttpResponse> {
+	if (ctx.principal?.kind !== "person") {
+		return { kind: "error", status: 403, message: "You must be signed in to dictate." };
+	}
+	const settings = settingsOf(speech);
 	if (!settings.sttUrl) {
 		return {
 			kind: "error",
@@ -160,7 +221,7 @@ async function transcribe(
 	let res: Response;
 	try {
 		res = await fetch(built.url, {
-			signal: AbortSignal.timeout(60000),
+			signal: upstreamSignal(ctx),
 			method: "POST",
 			headers: built.headers,
 			body: built.form,
@@ -182,7 +243,7 @@ async function transcribe(
 		);
 	}
 	if (!res.ok) {
-		const excerpt = upstreamErrorText(await res.text().catch(() => ""));
+		const excerpt = upstreamErrorText(await upstreamText(res));
 		const head = [...audio.subarray(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 		return fail(
 			502,
@@ -192,7 +253,9 @@ async function transcribe(
 	}
 	let json: { text?: unknown };
 	try {
-		json = (await res.json()) as { text?: unknown };
+		json = JSON.parse(new TextDecoder().decode(await readUpstream(res, MAX_TRANSCRIBE_REPLY_BYTES))) as {
+			text?: unknown;
+		};
 	} catch (error) {
 		return fail(
 			502,
@@ -205,22 +268,11 @@ async function transcribe(
 	return { kind: "json", value: { text } };
 }
 
-async function speak(
-	request: { body: (max: number) => AsyncIterable<Uint8Array> },
-	speech: SettingsReader,
-	ctx: { principal?: { kind?: string } },
-): Promise<HttpResponse> {
+async function speak(request: HttpRequest, speech: SettingsReader, ctx: Ctx): Promise<HttpResponse> {
 	if (ctx.principal?.kind !== "person") {
 		return { kind: "error", status: 403, message: "You must be signed in to hear replies read aloud." };
 	}
-	const settings: SpeechSettingsValue = {
-		sttUrl: speech.sttUrl.value,
-		sttModel: speech.sttModel.value,
-		ttsUrl: speech.ttsUrl.value,
-		ttsModel: speech.ttsModel.value,
-		ttsVoice: speech.ttsVoice.value,
-		apiKeyRef: speech.apiKeyRef.value,
-	};
+	const settings = settingsOf(speech);
 	if (!settings.ttsUrl) {
 		return {
 			kind: "error",
@@ -261,7 +313,7 @@ async function speak(
 	let res: Response;
 	try {
 		res = await fetch(built.url, {
-			signal: AbortSignal.timeout(60000),
+			signal: upstreamSignal(ctx),
 			method: "POST",
 			headers: built.headers,
 			body: built.body,
@@ -283,7 +335,7 @@ async function speak(
 		);
 	}
 	if (!res.ok) {
-		const excerpt = upstreamErrorText(await res.text().catch(() => ""));
+		const excerpt = upstreamErrorText(await upstreamText(res));
 		return fail(
 			502,
 			`The text-to-speech service answered ${res.status}${excerpt ? `: ${excerpt}` : ""}.`,
@@ -292,20 +344,20 @@ async function speak(
 	}
 	let buf: Uint8Array;
 	try {
-		buf = new Uint8Array(await res.arrayBuffer());
+		buf = await readUpstream(res, MAX_AUDIO_REPLY_BYTES);
 	} catch (error) {
+		if (error instanceof RangeError) {
+			return fail(
+				502,
+				"The text-to-speech service sent more audio than Pi Roam can play.",
+				"hands-free: speech reply too large",
+			);
+		}
 		return fail(
 			502,
 			"The text-to-speech service sent a reply Pi Roam could not read.",
 			"hands-free: speech reply could not be read",
 			error,
-		);
-	}
-	if (buf.length > 25 * 1024 * 1024) {
-		return fail(
-			502,
-			"The text-to-speech service sent more audio than Pi Roam can play.",
-			"hands-free: speech reply too large",
 		);
 	}
 	const mime = res.headers.get("content-type")?.split(";")[0] || "audio/mpeg";
@@ -326,9 +378,9 @@ async function speak(
  * cannot be read or written is a logged failure, never a silent drop.
  */
 async function turnNote(
-	request: { body: (max: number) => AsyncIterable<Uint8Array> },
+	request: HttpRequest,
 	serverHost: Pick<Host<PiRoamPrincipal>, "root">,
-	ctx: { principal?: { kind?: string } },
+	ctx: Ctx,
 ): Promise<HttpResponse> {
 	if (ctx.principal?.kind !== "person") {
 		return { kind: "error", status: 403, message: "You must be signed in to dictate." };
@@ -398,7 +450,14 @@ export default defineFacet((host) => {
 			setSettings: (value, ctx) =>
 				self.tx(async (tx) => {
 					const draft = await tx.draft(doc);
-					Object.assign(draft, cleanSettings(value));
+					let clean: SpeechSettingsValue;
+					try {
+						clean = cleanSettings(value);
+					} catch (error) {
+						const words = error instanceof Error ? error.message : String(error);
+						throw invalid("args", `hands-free: ${words}`, { message: messages.message("settingsInvalid") });
+					}
+					Object.assign(draft, clean);
 					return null;
 				}, ctx),
 		};
@@ -438,11 +497,12 @@ export default defineFacet((host) => {
 	);
 
 	contribute(host, handsFreePlugin.id("turn-note"), (self) => {
-		const serverHost = self.registry(ServerRuntime).value.host;
+		// The registry handle, read at each placement (a cached host would keep an older generation's).
+		const runtime = self.registry(ServerRuntime);
 		self.contribute(Http, {
 			routes: {
 				[`POST ${handsFreePlugin.route("turn-note")}`]: {
-					handler: (request, ctx) => turnNote(request, serverHost, ctx),
+					handler: (request, ctx) => turnNote(request, runtime.value.host, ctx),
 				},
 			},
 		});

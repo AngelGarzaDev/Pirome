@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- Best-practices cleanup (Pi Roam 1.11.0): speech fetches abort on stop/unmount instead of running to the
+  server timeout; the transcript filter cancels its queued frame, stops watching while off, and is refcounted
+  across panes on one conversation; every person-read text comes from the catalog (English unchanged, German
+  added); `setSettings` refusals are coded with a person message; the speech routes type their context,
+  combine the caller's abort with the timeout, and bound upstream replies before reading them; the settings
+  form draws on the kit's rows with read-only honoured; `speech-client.ts` split into `own.ts`,
+  `own.server.ts` and `vad.ts`; the mode storage key/event are exported from the contract for GitHub's buttons.
+
 ### Added
 
 - Dictated turns now tell the agent hands-free is on: each auto-sent turn is followed by a short
