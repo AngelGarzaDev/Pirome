@@ -251,6 +251,48 @@ const RECORDING_CANDIDATES = [
 	"audio/ogg",
 ];
 
+/**
+ * Mic capture with the browser's own audio DSP switched on, as a ladder from most to least demanding.
+ * Hands-free alternates listening and playing replies aloud on the same device, so the capture path
+ * should clean the signal before the recorder and the loudness detector ever see it:
+ *
+ * - `echoCancellation` removes the loudspeakers' playback (our own read-aloud replies) leaking into
+ *   the mic — the difference between turn-taking relying on dropping capture and the device itself
+ *   subtracting the known playback.
+ * - `noiseSuppression` removes stationary background (fans, HVAC) that would otherwise cost the
+ *   speech service accuracy and could trip the silence detector.
+ * - `autoGainControl` brings quiet or distant speech up to a consistent level, which helps both the
+ *   speech service and the page's fixed-threshold loudness detector.
+ * - `channelCount: { ideal: 1 }` asks for mono, what speech models expect, at half the data.
+ *
+ * The booleans are preferences, so a browser or device without a feature ignores it rather than
+ * failing. The later rungs exist for browsers that hard-reject a constraint they cannot honour
+ * (`OverconstrainedError`): echo cancellation is surrendered last, and plain audio finally always
+ * opens the mic. Other failures (permission refused, no device) are not downgraded — the caller
+ * stops on those instead of retrying.
+ */
+export function microphoneConstraintAttempts(): MediaStreamConstraints[] {
+	return [
+		{
+			audio: {
+				echoCancellation: true,
+				noiseSuppression: true,
+				autoGainControl: true,
+				channelCount: { ideal: 1 },
+			},
+		},
+		{ audio: { echoCancellation: true, noiseSuppression: true } },
+		{ audio: { echoCancellation: true } },
+		{ audio: true },
+	];
+}
+
+/** Whether a `getUserMedia` failure is a rejected constraint (try the next, plainer attempt) rather
+ * than a refusal or a missing device (retrying plainer would not help, and must not re-ask). */
+export function isOverconstrainedError(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "OverconstrainedError";
+}
+
 export function pickRecordingMime(isSupported: (mime: string) => boolean): string {
 	for (const candidate of RECORDING_CANDIDATES) {
 		if (isSupported(candidate)) return candidate;

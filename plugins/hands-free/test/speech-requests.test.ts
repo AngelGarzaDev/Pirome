@@ -6,6 +6,8 @@ import {
 	cleanSettings,
 	DEFAULT_SETTINGS,
 	endpointFor,
+	isOverconstrainedError,
+	microphoneConstraintAttempts,
 	pickRecordingMime,
 	resolveSecretRef,
 	speechErrorText,
@@ -252,6 +254,34 @@ describe("utterance detector", () => {
 		const vad = new VadSegmenter();
 		assert.equal(vad.feed(0.02, FRAME), "none");
 		assert.equal(vad.speaking, false);
+	});
+});
+
+describe("microphone DSP constraints", () => {
+	it("asks the browser for echo cancellation, noise suppression and gain control first", () => {
+		assert.deepEqual(microphoneConstraintAttempts()[0], {
+			audio: {
+				echoCancellation: true,
+				noiseSuppression: true,
+				autoGainControl: true,
+				channelCount: { ideal: 1 },
+			},
+		});
+	});
+
+	it("steps down to plainer audio, surrendering echo cancellation last", () => {
+		const attempts = microphoneConstraintAttempts();
+		assert.deepEqual(attempts.at(-2), { audio: { echoCancellation: true } });
+		assert.deepEqual(attempts.at(-1), { audio: true });
+	});
+
+	it("recognizes only an over-constraint rejection as downgradable", () => {
+		const rejected = new Error("cannot satisfy");
+		rejected.name = "OverconstrainedError";
+		assert.equal(isOverconstrainedError(rejected), true);
+		assert.equal(isOverconstrainedError(new Error("denied")), false);
+		assert.equal(isOverconstrainedError(null), false);
+		assert.equal(isOverconstrainedError("OverconstrainedError"), false);
 	});
 });
 
