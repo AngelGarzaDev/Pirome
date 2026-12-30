@@ -35,6 +35,9 @@
 
 ### Fixed
 
+- Read-aloud went silent between chunks: each clip was fetched only after the previous one ended, so
+  a slow (or cold) speech service left a generation-length gap that read as the reading having
+  stopped. The next chunk now fetches while the current clip plays, so clips follow back to back.
 - Hands-free stayed on when navigating to another session: it was scoped by conversation, but every
   session's main conversation carries the same key, so a session switch never read as a navigation.
   It is now scoped by session — clicking to another session (or a fresh page load straight into one)
