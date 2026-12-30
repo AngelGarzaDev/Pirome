@@ -25,6 +25,7 @@ import {
 	pickRecordingMime,
 	type SpeechSettingsValue,
 	speechChunks,
+	speechErrorText,
 } from "./speech-client.ts";
 
 const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
@@ -176,12 +177,10 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 				body: blob,
 			});
 			if (cancelledRef.current) return;
-			if (res.status === 409) {
-				setError("Set up speech services first in Settings → Speech.");
-			} else if (!res.ok) {
-				setError(
-					res.status === 403 ? "You must be signed in to dictate." : "Transcription failed — please try again.",
-				);
+			if (!res.ok) {
+				const detail = await res.text().catch(() => "");
+				if (cancelledRef.current) return;
+				setError(speechErrorText("Transcription", res.status, detail));
 			} else {
 				const data = (await res.json()) as { text?: unknown };
 				const text = typeof data.text === "string" ? data.text : "";
@@ -190,7 +189,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			}
 		} catch {
 			if (!cancelledRef.current) {
-				setError("Transcription failed — please try again.");
+				setError("Transcription failed — Pi Roam could not be reached. Please try again.");
 			}
 		}
 		if (!cancelledRef.current) setState("idle");
@@ -373,11 +372,9 @@ export function AutoReadFoot(props: AnswerFootProps) {
 				});
 				if (cancelledRef.current || generationRef.current !== generation) break;
 				if (!res.ok) {
-					setError(
-						res.status === 409
-							? "Set up speech services first in Settings → Speech."
-							: "Read-aloud failed — please try again.",
-					);
+					const detail = await res.text().catch(() => "");
+					if (cancelledRef.current || generationRef.current !== generation) break;
+					setError(speechErrorText("Read-aloud", res.status, detail));
 					break;
 				}
 				const blob = await res.blob();

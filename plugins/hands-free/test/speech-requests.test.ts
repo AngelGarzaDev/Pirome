@@ -8,6 +8,8 @@ import {
 	endpointFor,
 	pickRecordingMime,
 	resolveSecretRef,
+	speechErrorText,
+	upstreamErrorText,
 } from "../speech-client.ts";
 
 describe("settings validation", () => {
@@ -131,6 +133,60 @@ describe("secret reference rejection", () => {
 		assert.equal(resolveSecretRef("rawkey", { rawkey: "SECRET" }), undefined);
 		assert.equal(resolveSecretRef("$" + "{MY}", { "{MY}": "SECRET" }), undefined);
 		assert.equal(resolveSecretRef("$A-B", { "A-B": "SECRET", A: "SECRET" }), undefined);
+	});
+});
+
+describe("upstream error text", () => {
+	it("reads an OpenAI-style error message", () => {
+		assert.equal(
+			upstreamErrorText('{"error":{"message":"unsupported or unreadable audio","type":"proxy_error"}}'),
+			"unsupported or unreadable audio",
+		);
+	});
+
+	it("keeps a plain-text body, flattened to one line", () => {
+		assert.equal(upstreamErrorText("  line one\nline\ttwo  "), "line one line two");
+	});
+
+	it("bounds a long message", () => {
+		const text = upstreamErrorText("x".repeat(500));
+		assert.equal(text.length, 198);
+		assert.ok(text.endsWith("…"));
+	});
+
+	it("is empty for an empty body", () => {
+		assert.equal(upstreamErrorText("  "), "");
+	});
+});
+
+describe("speech error text for the page", () => {
+	it("shows the server's reason on a speech failure", () => {
+		assert.equal(
+			speechErrorText(
+				"Transcription",
+				502,
+				"Could not reach the speech-to-text service at 10.0.0.2:8093 — check Settings → Speech and that the service is running.",
+			),
+			"Could not reach the speech-to-text service at 10.0.0.2:8093 — check Settings → Speech and that the service is running.",
+		);
+	});
+
+	it("names setup and sign-in instead of a proxy's bare words", () => {
+		assert.equal(
+			speechErrorText("Transcription", 409, "Conflict"),
+			"Set up speech services first in Settings → Speech.",
+		);
+		assert.equal(speechErrorText("Transcription", 403, "Forbidden"), "You must be signed in to dictate.");
+		assert.equal(
+			speechErrorText("Read-aloud", 403, "Forbidden"),
+			"You must be signed in to hear replies read aloud.",
+		);
+	});
+
+	it("falls back plainly when the server sent no reason", () => {
+		assert.equal(speechErrorText("Transcription", 502, ""), "Transcription failed — please try again.");
+		assert.equal(speechErrorText("Transcription", 400, ""), "No usable audio was recorded — please try again.");
+		assert.equal(speechErrorText("Read-aloud", 404, ""), "Read-aloud failed (status 404) — please try again.");
 	});
 });
 
