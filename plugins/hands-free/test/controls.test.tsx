@@ -1286,3 +1286,79 @@ it("an ordinary dictated turn (agent idle) does not suppress its own reply", asy
 		Object.assign(globalThis, { MediaRecorder: prevRecorder });
 	}
 });
+
+it("barging in early still suppresses when the previous run finishes mid-speech", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(true);
+	installFakeMic();
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	const realFetch = globalThis.fetch;
+	const realAudio = globalThis.Audio;
+	const realCreate = URL.createObjectURL;
+	const realRevoke = URL.revokeObjectURL;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: FakeAudio });
+	URL.createObjectURL = () => "blob:fake";
+	URL.revokeObjectURL = () => {};
+	let speakCalls = 0;
+	const dictated: string[] = [];
+	Object.assign(globalThis, {
+		fetch: async (url: unknown, init?: { body?: unknown }) => {
+			if (String(url).includes("speak")) {
+				speakCalls += 1;
+				return { ok: true, status: 200, blob: async () => new Blob(["audio"]) };
+			}
+			if (String(url).includes("dictate-turn")) {
+				const body = JSON.parse(String(init?.body ?? "{}")) as { text?: unknown };
+				dictated.push(typeof body.text === "string" ? body.text : "");
+				return { ok: true, status: 200, json: async () => ({ sent: true }) };
+			}
+			return { ok: true, status: 200, json: async () => ({ text: "early barge" }) };
+		},
+	});
+	// The previous run is still going when the person starts talking over it…
+	const section = document.createElement("section");
+	section.setAttribute("data-transcript", "1");
+	section.innerHTML = '<div data-row-key="live"><span data-transcript-working="">Working…</span></div>';
+	document.body.appendChild(section);
+	try {
+		p.render(
+			<>
+				<Composer.Root onSubmit={() => {}} toText={() => ""}>
+					<HandsFreeControls {...controls(inserted)} />
+				</Composer.Root>
+			</>,
+		);
+		installFakeMic();
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Dictate" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 350));
+		// …but the run finishes while he is still talking: the working line is gone before the
+		// segment ends. The speech-start sample must still mark this as a barge.
+		section.remove();
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		FakeAnalyser.level = 0;
+		const deadline = Date.now() + 8000;
+		while (dictated.length < 1 && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.deepEqual(dictated, ["early barge"]);
+		await renderBargeFoot(p, inserted, "finished-mid-speech-answer");
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		assert.equal(speakCalls, 0, "the overtaken reply stood down despite finishing mid-speech");
+		assert.deepEqual(p.errors, []);
+	} finally {
+		FakeAnalyser.level = 0;
+		section.remove();
+		Object.assign(globalThis, { fetch: realFetch });
+		Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
+		URL.createObjectURL = realCreate;
+		URL.revokeObjectURL = realRevoke;
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	}
+});

@@ -41,6 +41,11 @@
 
 ### Fixed
 
+- Barging in early could again let the previous reply play: the overtaken check sampled the
+  working line only when the segment ended, but the previous run often finishes while the person
+  is still talking, taking its working line with it. The check now also samples when speech
+  starts (captured at enqueue time), and when a barged turn lands it drops an overtaken reply
+  that already started playing during the speech.
 - Ordinary dictated turns sometimes had their own reply silently suppressed: the overtaken-reply
   check ran when the send returned, by which time the turn's own run had usually started, so its
   working line made the check fire. The check now runs when the segment ends, before anything is
