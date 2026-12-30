@@ -138,7 +138,13 @@ export function stripMarkdownForSpeech(markdown: string): string {
 		.trim();
 }
 
-export function chunkText(text: string, max = 800): string[] {
+/**
+ * Chunk ceiling, sized by measured synthesis latency (about 13 ms per character on Angel's
+ * chatterbox-turbo): 800 characters took ~10 s to synthesize, so a reply started with ten
+ * seconds of silence. At 300 the first clip is ready in ~3-4 s and later clips synthesize
+ * faster than they play, which the two-deep prefetch in the foot relies on.
+ */
+export function chunkText(text: string, max = 300): string[] {
 	const clean = text.trim();
 	if (!clean) return [];
 	const sentences: string[] = [];
@@ -196,6 +202,6 @@ export function chunkText(text: string, max = 800): string[] {
 	return chunks;
 }
 
-export function speechChunks(markdown: string, max = 800): string[] {
+export function speechChunks(markdown: string, max = 300): string[] {
 	return chunkText(stripMarkdownForSpeech(markdown), max);
 }
