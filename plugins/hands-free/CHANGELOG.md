@@ -10,6 +10,10 @@
 
 ### Fixed
 
+- Turn-based segments arrived at the speech service undecodable: shedding idle audio trimmed slices
+  from the front of a running recorder, stripping the container header (WebM/MP4/Ogg) the service's
+  decoder needs. Idle stretch is now shed by rotating to a fresh recorder instead of trimming, and a
+  segment is only ever its own recorder's slices from the first.
 - Switching sessions (or reloading the tab) left hands-free showing on while nothing listened: the
   composer remounts per conversation and a fresh mount sat idle. Listening now resumes on remount in a
   tab where hands-free was tapped on (one mic per page; a second pane says so instead of opening

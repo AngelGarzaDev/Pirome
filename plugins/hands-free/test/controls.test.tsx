@@ -228,7 +228,11 @@ class FakeAudioContext {
 	}
 }
 
-/** A recorder emitting a slice every 20ms while recording, as a timesliced MediaRecorder does. */
+/**
+ * A recorder emitting a slice every 20ms while recording, as a timesliced MediaRecorder does. Its first
+ * slice of each recording carries a HEADER marker, as a real container's first slice carries its
+ * header: a segment assembled without it is exactly what a speech service cannot decode.
+ */
 class SegmentRecorder {
 	static isTypeSupported(): boolean {
 		return true;
@@ -239,9 +243,13 @@ class SegmentRecorder {
 	onerror: (() => void) | null = null;
 	onstop: (() => void) | null = null;
 	#timer: ReturnType<typeof setInterval> | null = null;
+	#emitted = 0;
 	start(): void {
 		this.state = "recording";
-		this.#timer = setInterval(() => this.ondataavailable?.({ data: new Blob(["x"]) }), 20);
+		this.#timer = setInterval(() => {
+			this.#emitted += 1;
+			this.ondataavailable?.({ data: new Blob([this.#emitted === 1 ? "HEADER" : "x"]) });
+		}, 20);
 	}
 	stop(): void {
 		if (this.#timer !== null) clearInterval(this.#timer);
@@ -267,9 +275,11 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
 	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 	let fetchCalls = 0;
+	const bodies: string[] = [];
 	const realFetch = globalThis.fetch;
 	Object.assign(globalThis, {
-		fetch: async () => {
+		fetch: async (_url: unknown, init?: { body?: Blob }) => {
+			bodies.push(init?.body ? await init.body.text() : "");
 			fetchCalls += 1;
 			const text = `turn ${fetchCalls}`;
 			return { ok: true, status: 200, json: async () => ({ text }) };
@@ -282,6 +292,8 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 		await p.screen.findByRole("button", { name: "Hands-free" });
 		await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
 		await p.screen.findByRole("button", { name: "Stop" });
+		// Sit silent a while first: idle rotation must shed recorders without ever trimming a header.
+		await new Promise((resolve) => setTimeout(resolve, 1500));
 		// Two turns: speak (level up) then stop (level down) — each pause transcribes and inserts.
 		for (const expected of [1, 2]) {
 			FakeAnalyser.level = 40;
@@ -290,6 +302,12 @@ it("transcribes each utterance when the speaker stops, with no Stop tap", async 
 			await untilInserted(inserted, expected);
 		}
 		assert.deepEqual(inserted, ["turn 1", "turn 2"]);
+		// Every segment sent must begin with its recorder's first slice — the container header.
+		assert.equal(bodies.length, 2);
+		assert.ok(
+			bodies.every((body) => body.startsWith("HEADER")),
+			`segments lost their header: ${JSON.stringify(bodies)}`,
+		);
 		assert.deepEqual(p.errors, []);
 	} finally {
 		FakeAnalyser.level = 0;
