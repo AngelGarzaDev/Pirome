@@ -2,6 +2,12 @@
 
 ### Added
 
+- Dictated turns now tell the agent hands-free is on: each auto-sent turn is followed by a short
+  plugin note (steered into the turn's run, drawn as a quiet "Hands-free" line in the transcript when
+  the filter is off) asking the agent to shape only its final reply for the ear — concise and plain,
+  no code blocks, tables or long lists unless asked — and to change nothing about how it works in
+  between. The note is best-effort: if the run is not seen working, it is dropped rather than placed
+  late. Turns typed while hands-free is on, and a manually stopped segment sent by hand, go without it.
 - Browser audio DSP on the mic: capture now asks the browser for echo cancellation, noise
   suppression, and automatic gain control (plus mono), so read-aloud playback does not leak into the
   mic, fans and room hum are removed, and quiet speech is leveled before it reaches the recorder and

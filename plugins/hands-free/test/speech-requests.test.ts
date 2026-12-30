@@ -5,9 +5,12 @@ import {
 	buildTranscribeRequest,
 	cleanSettings,
 	DEFAULT_SETTINGS,
+	deliverTurnNote,
 	endpointFor,
+	HANDS_FREE_TURN_NOTE,
 	isOverconstrainedError,
 	microphoneConstraintAttempts,
+	newNoteRequestId,
 	pickRecordingMime,
 	resolveSecretRef,
 	speechErrorText,
@@ -282,6 +285,90 @@ describe("microphone DSP constraints", () => {
 		assert.equal(isOverconstrainedError(new Error("denied")), false);
 		assert.equal(isOverconstrainedError(null), false);
 		assert.equal(isOverconstrainedError("OverconstrainedError"), false);
+	});
+});
+
+describe("hands-free turn note", () => {
+	it("scopes itself to the final reply and leaves how the agent works alone", () => {
+		assert.match(HANDS_FREE_TURN_NOTE, /Hands-free voice mode is on/);
+		assert.match(HANDS_FREE_TURN_NOTE, /Shape only your final reply/);
+		assert.match(HANDS_FREE_TURN_NOTE, /Change nothing else about how you work/);
+		assert.match(
+			HANDS_FREE_TURN_NOTE,
+			/investigation, tool use, intermediate updates and verification stay exactly as/,
+		);
+		assert.match(HANDS_FREE_TURN_NOTE, /do not reply to this note/);
+	});
+
+	it("mints a distinct request id per note", () => {
+		const a = newNoteRequestId();
+		const b = newNoteRequestId();
+		assert.ok(a.length > 0);
+		assert.notEqual(a, b);
+	});
+
+	it("places the note once the run shows working", async () => {
+		let checks = 0;
+		let placed = 0;
+		const slept: number[] = [];
+		const delivery = await deliverTurnNote({
+			working: async () => {
+				checks += 1;
+				return checks >= 3;
+			},
+			place: async () => {
+				placed += 1;
+			},
+			sleep: async (ms) => {
+				slept.push(ms);
+			},
+			attempts: 10,
+			intervalMs: 7,
+		});
+		assert.equal(delivery, "placed");
+		assert.equal(placed, 1);
+		assert.deepEqual(slept, [7, 7]);
+	});
+
+	it("places at once when the run is already working, with no wait", async () => {
+		let slept = 0;
+		const delivery = await deliverTurnNote({
+			working: async () => true,
+			place: async () => {},
+			sleep: async () => {
+				slept += 1;
+			},
+		});
+		assert.equal(delivery, "placed");
+		assert.equal(slept, 0);
+	});
+
+	it("drops the note rather than place it into an idle conversation", async () => {
+		let placed = 0;
+		const delivery = await deliverTurnNote({
+			working: async () => false,
+			place: async () => {
+				placed += 1;
+			},
+			sleep: async () => {},
+			attempts: 3,
+			intervalMs: 1,
+		});
+		assert.equal(delivery, "dropped");
+		assert.equal(placed, 0);
+	});
+
+	it("propagates a working-check failure instead of dropping silently", async () => {
+		await assert.rejects(
+			deliverTurnNote({
+				working: async () => {
+					throw new Error("no such session");
+				},
+				place: async () => {},
+				sleep: async () => {},
+			}),
+			/no such session/,
+		);
 	});
 });
 

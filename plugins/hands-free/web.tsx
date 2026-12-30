@@ -13,9 +13,10 @@ import {
 	type AnswerFootProps,
 	type ComposerButtonProps,
 	composerPart,
+	entryRenderer,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SpeechKind } from "./contract.ts";
+import { SpeechKind, TurnNote } from "./contract.ts";
 import { applyHandsFreeTo } from "./filter.ts";
 import styles from "./hands-free.module.css";
 import { messages } from "./messages.ts";
@@ -25,6 +26,7 @@ import {
 	DEFAULT_SETTINGS,
 	isOverconstrainedError,
 	microphoneConstraintAttempts,
+	newNoteRequestId,
 	pickRecordingMime,
 	type SpeechSettingsValue,
 	speechChunks,
@@ -217,7 +219,7 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 	);
 }
 
-function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?: boolean }) {
+function DictateButton({ where, insert, autoStart }: ComposerButtonProps & { autoStart?: boolean }) {
 	const [state, setState] = useState<"idle" | "starting" | "listening">("idle");
 	const [error, setError] = useState<string | null>(null);
 	const recorderRef = useRef<MediaRecorder | null>(null);
@@ -270,6 +272,27 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 		if (!cancelledRef.current) setState("idle");
 	}, [releaseMic, stopStream]);
 
+	/**
+	 * Tells the agent this dictated turn is hands-free, right after the turn itself is submitted: the
+	 * server steers a short note into the run the turn started (see HANDS_FREE_TURN_NOTE), scoped to
+	 * how the final reply is shaped. Best-effort and fire-and-forget — dictation already landed, so a
+	 * lost note never becomes an error here. No session yet (the start screen) means there is no agent
+	 * to tell: the first turn of a new session goes without.
+	 */
+	const tellAgentHandsFree = () => {
+		const session = where.session;
+		if (!session) return;
+		void fetch(handsFreePlugin.route("turn-note"), {
+			method: "POST",
+			headers: { "Content-Type": "application/json", ...speechAuthHeaders() },
+			body: JSON.stringify({
+				session,
+				...(where.conversation === undefined ? {} : { conversation: where.conversation }),
+				requestId: newNoteRequestId(),
+			}),
+		}).catch(() => {});
+	};
+
 	const transcribeSegment = async (blob: Blob, sendTurn: boolean) => {
 		if (blob.size === 0) {
 			if (!cancelledRef.current) setError("No audio was recorded.");
@@ -292,7 +315,10 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 				if (cancelledRef.current) return;
 				if (text) {
 					insert(text);
-					if (sendTurn) submitTurn?.();
+					if (sendTurn && submitTurn !== null) {
+						submitTurn();
+						tellAgentHandsFree();
+					}
 				}
 			}
 		} catch {
@@ -748,6 +774,15 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	);
 }
 
+/**
+ * What a turn note draws in the transcript: one quiet line under its sender line, so what the agent
+ * was told is visible when the filter is off (while hands-free is on the filter hides the row, like
+ * other non-conversation rows). The note's full text is the model's message, not this line.
+ */
+function TurnNoteBody() {
+	return <span className={styles.note}>Hands-free — this reply shaped for listening</span>;
+}
+
 function SpeechSettingsPart({ held, readOnly }: ThingSettingsProps<typeof SpeechKind, typeof SETTINGS_READ>) {
 	const action = useAction(held);
 	const manage = held.can.manage;
@@ -859,6 +894,7 @@ export default defineFacet((_host, self) => {
 		part: handsFreePlugin.id("controls"),
 		component: HandsFreeControls,
 	});
+	entryRenderer(self, TurnNote, TurnNoteBody);
 	self.contribute(Components, [componentOf(AnswerFoot, AutoReadFoot, { replaces: true })]);
 	self.contribute(Translations, messages.translations);
 });

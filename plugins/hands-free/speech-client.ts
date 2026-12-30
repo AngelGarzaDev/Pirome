@@ -172,6 +172,56 @@ export function speechErrorText(what: "Transcription" | "Read-aloud", status: nu
 	return `${what} failed (status ${status}) — please try again.`;
 }
 
+/**
+ * The note each dictated turn carries to the agent, so it knows the person is speaking and listening
+ * rather than typing and reading. Deliberately scoped to the final reply's shape: how the agent works
+ * — investigation, tool use, intermediate updates, verification — is explicitly out of scope and must
+ * stay exactly as it would otherwise. Placed as its own plugin input (never folded into the person's
+ * words), and told not to reply to itself, since a steering note can also land after its turn ended.
+ */
+export const HANDS_FREE_TURN_NOTE =
+	"Hands-free voice mode is on: the person dictates and listens instead of typing and reading. " +
+	"Shape only your final reply to them for the ear — concise, plain sentences, no code blocks, tables " +
+	"or long lists unless asked; point to files or links instead of pasting them. Change nothing else " +
+	"about how you work: investigation, tool use, intermediate updates and verification stay exactly as " +
+	"usual. Context only — do not reply to this note.";
+
+/** A fresh id for one turn note, so a retried placement is taken once and two turns never share one. */
+export function newNoteRequestId(): string {
+	const uuid = (globalThis as { crypto?: Crypto }).crypto?.randomUUID?.();
+	return uuid ?? `hands-free-note-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export type TurnNoteDelivery = "placed" | "dropped";
+
+/**
+ * Places the turn note into the run the person's dictated message just started. The note is steered
+ * (`place` is the caller's `SessionControl.send` with `whenBusy: "steer"`), which only lands inside
+ * that run while the conversation is working — steered at an idle conversation it would start a run
+ * of its own and invite a reply to the note. So poll `working` until the run shows, then place at
+ * once; if the run never shows (the submit failed, or its answer somehow already finished), drop the
+ * note rather than place it late. A `working` failure (no such session) propagates to the caller.
+ */
+export async function deliverTurnNote(deps: {
+	readonly working: () => Promise<boolean>;
+	readonly place: () => Promise<void>;
+	readonly sleep?: (ms: number) => Promise<void>;
+	readonly attempts?: number;
+	readonly intervalMs?: number;
+}): Promise<TurnNoteDelivery> {
+	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const attempts = deps.attempts ?? 50;
+	const intervalMs = deps.intervalMs ?? 200;
+	for (let attempt = 0; attempt < attempts; attempt++) {
+		if (await deps.working()) {
+			await deps.place();
+			return "placed";
+		}
+		if (attempt + 1 < attempts) await sleep(intervalMs);
+	}
+	return "dropped";
+}
+
 export type VadEvent = "none" | "started" | "ended" | "discarded";
 
 /**
