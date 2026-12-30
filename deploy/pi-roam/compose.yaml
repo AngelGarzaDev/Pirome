@@ -1,7 +1,8 @@
-# Pi Roam — production stack (Pi Roam 1.11.0).
+# Pi Roam — production stack (Pi Roam 1.12.0).
 #
-# Why the shape is unusual: Pi Roam 1.11.0 listens on 127.0.0.1 only — it has
-# no option to listen wider. So Caddy shares Pi Roam's network namespace
+# Why the shape is unusual: Pi Roam runs here on its default loopback listen
+# (the entrypoint never passes --host), by design. So Caddy shares Pi Roam's
+# network namespace
 # (`network_mode: service:pi-roam`) and proxies to it over loopback. The host
 # ports below are therefore declared here, on pi-roam: they are NAT rules
 # into the shared namespace, and Caddy is the only process listening on them.
@@ -20,8 +21,8 @@ services:
       dockerfile: Dockerfile
       args:
         # Exact release, overridable in .env for upgrades/rollbacks.
-        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.11.0}
-    image: pi-roam:${PI_ROAM_VERSION:-1.11.0}
+        PI_ROAM_VERSION: ${PI_ROAM_VERSION:-1.12.0}
+    image: pi-roam:${PI_ROAM_VERSION:-1.12.0}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-UTC}

@@ -1,20 +1,12 @@
-// The blocked annotation on page stand-ins (`/v1/testing/page`): stamping a blocked session pulses its
+// The blocked annotation in a real page (`componentPage`): stamping a blocked session pulses its
 // own rail-row line only — never the shared places list, another row, or a level below it. The regression
 // this pins: an idle blocked session draws no status mark, and the finder once climbed ancestors looking
 // for any mark, escaping the row and pulsing every project folder and padlock in the rail.
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import { it } from "node:test";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { annotateBlockedRows } from "../web.tsx";
-
-let page: PageStandIns | null = null;
-
-afterEach(async () => {
-	await page?.close(context);
-	page = null;
-});
 
 /** The rail as the coding app draws it: items, each one line (lead, link, end), a level nested below a place. */
 function Rail() {
@@ -101,7 +93,7 @@ function stampedLine(): Element {
 }
 
 it("stamps only an idle blocked session's own line, clearing the last pass", async () => {
-	page = await pageStandIns({}, context);
+	const page = await componentPage();
 	page.render(<Rail />);
 	await page.screen.findByText("Blocked idle");
 
@@ -130,7 +122,7 @@ it("stamps only an idle blocked session's own line, clearing the last pass", asy
 });
 
 it("also stamps the marks when the blocked session is on screen", async () => {
-	page = await pageStandIns({}, context);
+	const page = await componentPage();
 	page.render(
 		<>
 			<Rail />
@@ -149,7 +141,7 @@ it("also stamps the marks when the blocked session is on screen", async () => {
 	await page.screen.findByText("header comet");
 	await page.screen.findByText("plain list mark");
 
-	annotateBlockedRows(new Set(["other"]), ids.workspace("other"));
+	annotateBlockedRows(new Set(["other"]), "other" as WorkspaceId);
 	const line = stampedLine();
 	const stamp = line.classList[0]!;
 	// Its rail line, its rail mark and the header mark — and no other row's line or rail mark.

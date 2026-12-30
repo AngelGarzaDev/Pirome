@@ -1,7 +1,9 @@
-// The hands-free filter on transcript-shaped DOM: on keeps only what was said (user and answer rows),
-// off brings every row back; other conversations on the page are untouched.
+// The hands-free filter on transcript-shaped DOM in a real page (`componentPage`, for its document):
+// on keeps only what was said (user and answer rows), off brings every row back; other conversations
+// on the page are untouched.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { applyHandsFree, applyHandsFreeTo, isConversationRow, isRequestRow, isWorkingRow } from "../filter.ts";
 
 function fixture() {
@@ -24,6 +26,10 @@ function fixture() {
 }
 
 describe("hands-free filter", () => {
+	beforeEach(async () => {
+		await componentPage();
+	});
+
 	it("classifies only user and answer rows as conversation", () => {
 		const { section } = fixture();
 		const rows = Array.from(section.querySelectorAll("[data-row-key]"));

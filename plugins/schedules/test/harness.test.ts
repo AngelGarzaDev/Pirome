@@ -36,7 +36,7 @@ beforeEach(async () => {
 				private: true,
 				type: "module",
 				dependencies: { croner: "^10.0.1" },
-				peerDependencies: { "@earendil-works/pi-roam": "^1.11.0" },
+				peerDependencies: { "@earendil-works/pi-roam": "^1.12.0" },
 			},
 			null,
 			"\t",

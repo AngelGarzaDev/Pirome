@@ -2,7 +2,7 @@
 // one root check validates every plugin we ship. Checking a single plugin folder fails
 // ("no package.json at or above the plugin") because that form expects the folder itself
 // to be a package root, as in Roam's one-plugin hello example. Root check verified
-// against pi-roam 1.11.0. With no plugins yet this passes vacuously.
+// against pi-roam 1.12.0. With no plugins yet this passes vacuously.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";

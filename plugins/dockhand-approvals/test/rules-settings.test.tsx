@@ -1,131 +1,96 @@
-// The rules thing's Settings part on page stand-ins (`/v1/testing/page`): a text with lines that are no
+// The rules thing's Settings part in a real page (`componentPage`): a text with lines that are no
 // rules names them and disables Save; a refused save keeps the draft and shows the server's message; a
 // reader (no Edit tick) sees the text plainly.
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, invalid } from "@earendil-works/pi-roam/v1";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
-import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
+import { it } from "node:test";
+import { invalid } from "@earendil-works/pi-roam/v1";
+import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { navigate, PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
+import { waitFor } from "@testing-library/dom";
 import { RulesKind } from "../contract.ts";
 import { messages } from "../messages.ts";
-import { parseRules } from "../rules.ts";
-import dockhandWeb from "../web.tsx";
-
-const pi = ids.workspace("pi");
-const rulesThing = ids.thing("rules-thing", RulesKind);
 
 /** The page: what its address shows, drawn by the page host. */
 function Page() {
 	return <PageView current page={usePageView()} />;
 }
 
-let page: PageStandIns;
-let rulesField: ReturnType<typeof standInValue<string>>;
-let ticks: readonly string[] = ["read", "edit"];
-let saves: string[] = [];
-beforeEach(async () => {
-	rulesField = standInValue<string>("otherwise ask\n");
-	saves = [];
-	page = await pageStandIns(
-		{
-			tree: {
-				workspace: pi,
-				kind: ids.kind("pi.things.pi"),
-				name: "Root",
-				things: [{ thing: rulesThing, kind: RulesKind.name, name: "Dockhand rules", ticks }],
-			},
-			serve: [
-				standIn(RulesKind, ({ self }) => ({
-					rules: () => rulesField.watch(self),
-					setRules: async ({ rules: text }: { rules: string }) => {
-						// The server's backstop, mirrored: refuse lines that aren't rules, with the message.
-						// (`blocked_tool` stands in for a text the server's parse rejects but the page's accepts
-						// at typing time — the draft-survival path is what is under test, not the parser.)
-						const { problems } = parseRules(text);
-						const refused = text.includes("blocked_tool")
-							? [...problems, { line: 1, text: "deny blocked_tool" }]
-							: problems;
-						if (refused.length > 0) {
-							const lines = refused.map(({ line }) => line).join(", ");
-							throw invalid("args", `dockhand-approvals: not rules — line ${lines}`, {
-								message: messages.message("problems", lines),
-							});
-						}
-						saves.push(text);
-						rulesField.set(text);
-						return null;
-					},
-				})),
-			],
-			builtIns: ["things", "transcript", "mentions", "preferences"],
-			facets: [{ name: "pirome.dockhand-approvals", facet: dockhandWeb }],
-			address: `/w/${pi}/t/${rulesThing}/settings`,
-		},
-		context,
-	);
+/** A page showing an Admin-made rules thing's Settings, its text as made. */
+async function shownRules(rules: string): Promise<ComponentPage> {
+	const page = await componentPage({ as: "admin" });
+	const thing = await page.make(RulesKind, { name: "Dockhand rules", input: { rules } });
+	navigate(`/w/${page.pi}/${page.team}/t/${thing}/settings`);
 	page.render(<Page />);
-});
-afterEach(() => page.close(context));
+	return page;
+}
+
+/** The Rules field as it stands now (typing remounts it, so never hold one across a press). */
+function field(page: ComponentPage): HTMLTextAreaElement {
+	return page.screen.getByLabelText("Rules") as HTMLTextAreaElement;
+}
+
+/**
+ * Sets the field's text as a change would: CDP keystrokes land a character at a time and the field's
+ * controlled value is reset between them (only the first character sticks), so set it through the
+ * native setter with an input event, as `fireEvent.change` does. The Save press stays a real one.
+ */
+function setRulesText(page: ComponentPage, text: string): void {
+	const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+	setter.call(field(page), text);
+	field(page).dispatchEvent(new Event("input", { bubbles: true }));
+}
 
 it("names lines that are no rules and disables Save while they stand", async () => {
-	const field = await page.screen.findByLabelText("Rules");
-	await page.user.clear(field);
-	await page.user.type(field, "allow pull_image\nnonsense here\n");
-	assert.equal((field as HTMLTextAreaElement).value, "allow pull_image\nnonsense here\n");
+	const page = await shownRules("otherwise ask\n");
+	await page.screen.findByLabelText("Rules");
+	setRulesText(page, "allow pull_image\nnonsense here\n");
+	assert.equal(field(page).value, "allow pull_image\nnonsense here\n");
 	await page.screen.findByText(/Not a rule, skipped: line 2/);
 	const save = page.screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
 	assert.equal(save.disabled, true);
-	assert.deepEqual(saves, []);
-	await page.user.click(save);
-	assert.deepEqual(saves, [], "a disabled Save sends nothing");
+	assert.equal(
+		page.calls.log.some((call) => call.method === "setRules"),
+		false,
+		"a disabled Save sends nothing",
+	);
+	assert.deepEqual(page.errors, []);
 });
 
 it("keeps the draft when the server refuses the save, showing its message", async () => {
-	const field = (await page.screen.findByLabelText("Rules")) as HTMLTextAreaElement;
-	await page.user.clear(field);
-	await page.user.type(field, "deny blocked_tool\notherwise ask\n");
+	const page = await shownRules("otherwise ask\n");
+	await page.screen.findByLabelText("Rules");
+	setRulesText(page, "deny blocked_tool\notherwise ask\n");
+	// The server's backstop, as it refuses a text its parse rejects (the draft-survival path is what is
+	// under test, not the parser, which here accepts the line): refuse the next setRules with its message.
+	page.calls.refuse(
+		RulesKind,
+		"setRules",
+		invalid("args", "dockhand-approvals: not rules — line 1", { message: messages.message("problems", "1") }),
+	);
 	await page.user.click(page.screen.getByRole("button", { name: "Save" }));
 	await page.screen.findByText(/Not a rule, skipped: line 1/);
-	assert.equal(field.value, "deny blocked_tool\notherwise ask\n", "the draft stays to correct");
-	assert.deepEqual(saves, []);
+	assert.equal(field(page).value, "deny blocked_tool\notherwise ask\n", "the draft stays to correct");
 
-	const clean = await page.screen.findByLabelText("Rules");
-	await page.user.clear(clean);
-	await page.user.type(clean, "deny stop_container\notherwise ask\n");
+	setRulesText(page, "deny stop_container\notherwise ask\n");
 	await page.user.click(page.screen.getByRole("button", { name: "Save" }));
-	const deadline = Date.now() + 5000;
-	while (saves.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
-	assert.deepEqual(saves, ["deny stop_container\notherwise ask\n"]);
+	await page.loaded();
+	assert.ok(
+		page.calls.log.some(
+			(call) =>
+				call.method === "setRules" &&
+				(call.args[0] as { rules?: unknown } | undefined)?.rules === "deny stop_container\notherwise ask\n",
+		),
+		"the clean text was saved",
+	);
+	assert.equal(page.screen.queryByText(/Not a rule, skipped/), null, "the refusal's line cleared");
+	assert.deepEqual(page.errors, []);
 });
 
 it("shows a reader the rules text plainly, with no field", async () => {
-	ticks = ["read"];
-	// Rebuild the stand-ins with only the read tick: the part renders the text, not the editor.
-	page.close(context);
-	rulesField = standInValue<string>("deny stop_container\notherwise ask\n");
-	page = await pageStandIns(
-		{
-			tree: {
-				workspace: pi,
-				kind: ids.kind("pi.things.pi"),
-				name: "Root",
-				things: [{ thing: rulesThing, kind: RulesKind.name, name: "Dockhand rules", ticks }],
-			},
-			serve: [
-				standIn(RulesKind, ({ self }) => ({
-					rules: () => rulesField.watch(self),
-					setRules: async () => null,
-				})),
-			],
-			builtIns: ["things", "transcript", "mentions", "preferences"],
-			facets: [{ name: "pirome.dockhand-approvals", facet: dockhandWeb }],
-			address: `/w/${pi}/t/${rulesThing}/settings`,
-		},
-		context,
-	);
-	page.render(<Page />);
-	const shown = await page.screen.findByText(/deny stop_container/);
-	assert.ok(shown !== undefined);
-	assert.equal(page.screen.queryByLabelText("Rules"), null, "no editor for a reader");
+	const page = await shownRules("deny stop_container\notherwise ask\n");
+	await page.screen.findByLabelText("Rules");
+	await page.setRole("viewer");
+	await waitFor(() => assert.equal(page.screen.queryByLabelText("Rules"), null, "no editor for a reader"));
+	await page.screen.findByText(/deny stop_container/);
+	assert.deepEqual(page.errors, []);
 });

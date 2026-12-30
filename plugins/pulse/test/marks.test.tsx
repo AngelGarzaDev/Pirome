@@ -1,23 +1,15 @@
-// Pulse's session mark and waiting title on page stand-ins (`/v1/testing/page`): the mark draws its
+// Pulse's session mark and waiting title in a real page (`componentPage`): the mark draws its
 // four statuses with their accessible names, and the hidden tab's title carries — and restores — the
 // blocked count, including on unmount.
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import { it } from "node:test";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import { PulseSessionMark } from "../rail.tsx";
 import { useWaitingTitle } from "../web.tsx";
 
-let page: PageStandIns | null = null;
-
-afterEach(async () => {
-	await page?.close(context);
-	page = null;
-});
-
 it("draws each status mark with its accessible name (idle none)", async () => {
-	page = await pageStandIns({}, context);
+	const page = await componentPage();
 	page.render(
 		<>
 			<PulseSessionMark status="idle" />
@@ -47,7 +39,7 @@ function TitleHarness({ count }: { readonly count: number }) {
 }
 
 it("carries the blocked count in the hidden title and restores it on clear and unmount", async () => {
-	page = await pageStandIns({}, context);
+	const page = await componentPage();
 	Object.defineProperty(document, "hidden", { configurable: true, value: true });
 	document.title = "Chat";
 	page.render(<TitleHarness count={2} />);
