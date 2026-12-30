@@ -35,9 +35,11 @@
 
 ### Added
 
-- `create_stack` and `update_stack_compose` join the built-in gated write tools (both seeded `ask`). Their
-  exact names join the `MCP_TOOLS_ALLOW` re-admission set Angel maintains server-side; an existing rules thing
-  keeps its text, so add the two `ask` lines there.
+- `create_stack` and `update_stack_compose` are gated by default (the seeded `otherwise ask` covers them;
+  no per-tool lines are needed, and an existing rules thing keeps its text). Register them on the write
+  instance (`deploy/dockhand/`) for the gate to see their calls at all.
+- A refused rules text now carries the catalogued message (the same "Not a rule, skipped: line …" the
+  Settings page shows) instead of only a raw English refusal string.
 
 ## [0.1.0]
 

@@ -21,8 +21,8 @@
 // so a hook installed after this gate can still rewrite the arguments in the same pass the gate passes the call,
 // and that rewrite executes unseen — the platform offers a shaping part's gate no later position to claim.
 // And the plugin
-// widens nothing: a write tool the mcp-dockhand server has not registered (its `MCP_TOOLS_ALLOW` re-admission is
-// Angel's to make in the Dockhand stack) never reaches the gate, because the call never reaches the agent.
+// widens nothing: a write tool the write instance (`deploy/dockhand/`) has not registered never reaches the
+// gate, because the call never reaches the agent.
 import {
 	type Context,
 	contribute,
@@ -44,7 +44,7 @@ import {
 	withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
 import { againAll, againWhen, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
-import { DockhandApproval, RulesKind } from "./contract.ts";
+import { BECAUSE_MAX, DockhandApproval, ENVIRONMENT_MAX, RulesKind, TOOL_MAX } from "./contract.ts";
 import { dockhandApprovalsPlugin } from "./plugin.ts";
 import { decide, dockhandTool, isGated, parseRules, type Rules } from "./rules.ts";
 import { assessArguments, environmentOf } from "./summary.ts";
@@ -52,16 +52,11 @@ import { assessArguments, environmentOf } from "./summary.ts";
 /** Why the request is raised, as its card and the Inbox show it. */
 const WHY = "The agent wants to run a Dockhand action the Dockhand rules ask about.";
 
-/** The longest reason (`because`, the rule that asked) the request shows. */
-const BECAUSE_MAX = 400;
-
-/** What the gate asked about in a call's task: the request, the tool, and the summary a person reads in it.
- * `environment` is "" when the call carries none (a memo holds no optional). */
+/** What the gate asked about in a call's task: the request, the tool, and the summary a person reads in it. */
 type Asked = {
 	readonly request: RequestId;
 	readonly tool: string;
 	readonly summary: string;
-	readonly environment: string;
 };
 
 /** The memo of a call's task holding its `Asked`. */
@@ -97,16 +92,20 @@ function gate(session: SessionId, rules: readonly Rules[]) {
 		beforeTool: async (call, api, context) => {
 			const tool = dockhandTool(call.name);
 			if (tool === undefined || !isGated(rules, tool)) return undefined;
-			// Capped as it renders: `hidden`/`tooLong` mean no person can be shown this call whole, so it is
-			// refused below rather than asked about in collapsed form. The summary text is still what the
-			// memo compares, so a rewrite anywhere the rendering can see is caught the same way.
-			const assessment = assessArguments(call.arguments);
-			const summary = assessment.summary;
 			const environment = environmentOf(call.arguments);
 			const asked = await api.memo<Asked>(ASKED, context);
-			if (asked !== undefined && (asked.tool !== tool || asked.summary !== summary)) {
-				await withdraw(session, asked.request, context);
-				return { block: "The Dockhand arguments changed after a person was asked about it." };
+			// The summary is rendered only when a comparison or an ask needs it: an allow/deny call with no
+			// prior ask pays no rendering. `hidden`/`tooLong` still refuse below, and the summary text is
+			// what the memo compares, so a rewrite anywhere the rendering can see is caught the same way.
+			let assessment: ReturnType<typeof assessArguments> | undefined;
+			let summary: string | undefined;
+			if (asked !== undefined) {
+				assessment = assessArguments(call.arguments);
+				summary = assessment.summary;
+				if (asked.tool !== tool || asked.summary !== summary) {
+					await withdraw(session, asked.request, context);
+					return { block: "The Dockhand arguments changed after a person was asked about it." };
+				}
 			}
 			const decision = decide(rules, tool, environment);
 			if (decision.verdict !== "ask") {
@@ -115,6 +114,8 @@ function gate(session: SessionId, rules: readonly Rules[]) {
 				if (decision.verdict === "allow") return undefined;
 				return { block: `The Dockhand rules refuse this call (${decision.because}).` };
 			}
+			assessment ??= assessArguments(call.arguments);
+			summary ??= assessment.summary;
 			if (assessment.hidden) {
 				if (asked !== undefined) await withdraw(session, asked.request, context);
 				return { block: "This Dockhand call is nested too deeply to show a person whole." };
@@ -130,9 +131,9 @@ function gate(session: SessionId, rules: readonly Rules[]) {
 			// The request's fields have their own caps (tool/environment 128): a longer name is shown truncated
 			// on the card, never a raise that fails validation — the full arguments are in `argsSummary`.
 			const input = {
-				tool: tool.slice(0, 128),
+				tool: tool.slice(0, TOOL_MAX),
 				argsSummary: summary,
-				...(environment === undefined ? {} : { environment: environment.slice(0, 128) }),
+				...(environment === undefined ? {} : { environment: environment.slice(0, ENVIRONMENT_MAX) }),
 				because: decision.because.slice(0, BECAUSE_MAX),
 			};
 			let receipt: Awaited<ReturnType<typeof raiseAsAgents>>;
@@ -143,12 +144,7 @@ function gate(session: SessionId, rules: readonly Rules[]) {
 				if (asked === undefined) throw error;
 				return { sleep: { signals: [RequestSettled.key(asked.request)] } };
 			}
-			if (asked === undefined)
-				await api.memo<Asked>(
-					ASKED,
-					{ request: receipt.request, tool, summary, environment: environment ?? "" },
-					context,
-				);
+			if (asked === undefined) await api.memo<Asked>(ASKED, { request: receipt.request, tool, summary }, context);
 			// Closed with no wake to come (its session archived while it waited): refused, never parked for good.
 			if (receipt.status !== "open" && receipt.status !== "resolved")
 				return { block: refusal({ status: receipt.status }) };

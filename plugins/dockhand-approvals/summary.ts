@@ -19,10 +19,10 @@
 // arguments from changed ones, so neither flag may quietly pass. Raw arguments are never logged or stored
 // beyond this summary (and the call's own tool card).
 
-/** The longest summary a person is asked about: a longer one can't be shown whole, so the gate refuses the call
- * instead of asking about a rendering it truncated. Well under the approvals recipe's 20,000-character command
- * limit: most Dockhand arguments here are ids and names, a few hundred characters at most. */
-export const SUMMARY_MAX = 2_000;
+import { SUMMARY_MAX } from "./contract.ts";
+
+/** The cap this rendering stops at (defined in contract.ts, where the request schema's bound lives). */
+export { SUMMARY_MAX };
 
 /** What a rendering of one call's arguments came to: its text, and whether showing it whole failed. */
 export type ArgumentAssessment = {
@@ -83,7 +83,10 @@ function render(value: unknown, depth: number, seen: Set<object>, sink: Sink): v
 		return;
 	}
 	if (typeof value === "string") {
-		emit(sink, JSON.stringify(scrubString(value)));
+		const scrubbed = scrubString(value);
+		// A huge leaf is capped before it is stringified whole: JSON length is never shorter than the raw
+		// text, so past the cap the `tooLong` outcome (and the emitted prefix) is the same either way.
+		emit(sink, JSON.stringify(scrubbed.length > SUMMARY_MAX ? scrubbed.slice(0, SUMMARY_MAX) : scrubbed));
 		return;
 	}
 	if (typeof value === "number") {

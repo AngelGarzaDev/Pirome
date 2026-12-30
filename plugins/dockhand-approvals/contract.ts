@@ -13,7 +13,21 @@
 import { admin, bool, editor, method, obj, opt, str, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { dockhandApprovalsPlugin } from "./plugin.ts";
-import { SUMMARY_MAX } from "./summary.ts";
+
+/**
+ * The approval request's field caps, named once here (the schema's bounds and the worker's truncations
+ * read the same values): a longer tool/environment/because is shown truncated on the card, never a raise
+ * that fails validation.
+ */
+export const TOOL_MAX = 128;
+export const ENVIRONMENT_MAX = 128;
+export const BECAUSE_MAX = 400;
+
+/**
+ * The longest argument summary a person is asked about: a longer one can't be shown whole, so the gate
+ * refuses the call instead of asking about a rendering it truncated (summary.ts renders under this cap).
+ */
+export const SUMMARY_MAX = 2_000;
 
 /** A rules text: at most 20,000 characters. */
 export const RulesText = str({ max: 20_000 });
@@ -40,10 +54,10 @@ export const RulesKind = dockhandApprovalsPlugin.thing("rules", {
 export const DockhandApproval = dockhandApprovalsPlugin.request("dockhand", {
 	version: 1,
 	input: obj({
-		tool: str({ max: 128 }),
+		tool: str({ max: TOOL_MAX }),
 		argsSummary: str({ max: SUMMARY_MAX }),
-		environment: opt(str({ max: 128 })),
-		because: str({ max: 400 }),
+		environment: opt(str({ max: ENVIRONMENT_MAX })),
+		because: str({ max: BECAUSE_MAX }),
 	}),
 	answer: obj({ allow: bool() }),
 	answeredBy: { atLeast: editor },
