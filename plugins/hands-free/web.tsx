@@ -207,6 +207,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 	const micTokenRef = useRef<object>({});
 	const vadRef = useRef(new VadSegmenter());
 	const loopRef = useRef(false);
+	const taintedRef = useRef(false);
 	const lastChunkAtRef = useRef(0);
 	const queueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -288,25 +289,35 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 	 * sees the level every slice. A detected stop (or the segment cap) finalizes the segment and starts
 	 * the next recorder in the same breath; a manual stop finalizes whatever was said and ends listening.
 	 */
-	const startSegmentRecorder = (): boolean => {
+	const openSegmentRecorder = (): MediaRecorder | null => {
 		const stream = streamRef.current;
-		if (stream === null) return false;
+		if (stream === null) return null;
 		let recorder: MediaRecorder;
 		try {
 			const mime = pickRecordingMime((m) => MediaRecorder.isTypeSupported(m));
 			recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
 		} catch {
-			return false;
+			return null;
 		}
 		recorderRef.current = recorder;
 		chunksRef.current = [];
 		lastChunkAtRef.current = performance.now();
 		recorder.ondataavailable = (event) => {
-			if (event.data.size === 0 || cancelledRef.current) return;
+			if (recorderRef.current !== recorder || event.data.size === 0 || cancelledRef.current) return;
 			// Turn-based: while a reply is being read aloud, captured audio is dropped, not transcribed.
+			// The running recorder is tainted by those slices; the first slice after playback rotates it.
 			if (readAloudActive()) {
 				vadRef.current.reset();
-				chunksRef.current = [];
+				taintedRef.current = true;
+				return;
+			}
+			if (taintedRef.current) {
+				taintedRef.current = false;
+				vadRef.current.reset();
+				if (!beginSegment() && loopRef.current) {
+					setError("Recording failed — please try again.");
+					teardown();
+				}
 				return;
 			}
 			chunksRef.current.push(event.data);
@@ -314,22 +325,35 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			const dt = Math.min(500, Math.max(20, now - lastChunkAtRef.current));
 			lastChunkAtRef.current = now;
 			if (analyserRef.current === null) {
-				// No detector in this browser: keep the last minute or so for a manual Stop.
-				if (chunksRef.current.length > 600) chunksRef.current.splice(0, chunksRef.current.length - 600);
+				// No detector in this browser: rotate the recorder instead of trimming the front of its
+				// slices (that would strip the container header); a manual Stop transcribes the current one.
+				if (chunksRef.current.length > 600) beginSegment();
 				return;
 			}
 			const vad = vadRef.current;
-			const ended = vad.feed(analyserLevel(), dt) === "ended";
-			if (!vad.speaking && chunksRef.current.length > 3) {
-				// Idle or just-reset: keep only a short pre-speech tail so onsets are not clipped.
-				chunksRef.current.splice(0, chunksRef.current.length - 3);
+			const wasSpeaking = vad.speaking;
+			const kind = vad.feed(analyserLevel(), dt);
+			if (kind === "discarded") {
+				// A blip: shed the whole recorder (the next segment's header stays intact) and keep listening.
+				if (!beginSegment() && loopRef.current) {
+					setError("Recording failed — please try again.");
+					teardown();
+				}
+				return;
 			}
-			if (!ended) return;
+			if (kind !== "ended") {
+				// Still idle after this slice a few seconds in: rotate so silence never piles up.
+				if (!wasSpeaking && !vad.speaking && chunksRef.current.length > 30 && !beginSegment() && loopRef.current) {
+					setError("Recording failed — please try again.");
+					teardown();
+				}
+				return;
+			}
 			const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
 			chunksRef.current = [];
 			if (recorder.state !== "inactive") recorder.stop();
 			enqueueSegment(blob);
-			if (loopRef.current && !cancelledRef.current && !startSegmentRecorder()) {
+			if (loopRef.current && !cancelledRef.current && !beginSegment()) {
 				setError("Recording failed — please try again.");
 				teardown();
 			}
@@ -356,7 +380,23 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			if (hasDetector && !hadSpeech) return;
 			enqueueSegment(blob);
 		};
+		return recorder;
+	};
+
+	/**
+	 * Stop the current segment recorder (its late slices are dropped by the superseded guard in its
+	 * handler) and start a fresh one. A segment's slices are only ever its own recorder's from its first
+	 * slice: trimming or clearing a running recorder's slices would strip the container header
+	 * (WebM/MP4/Ogg) and leave the speech service an undecodable blob, so rotation — never trimming — is
+	 * how idle stretches are shed.
+	 */
+	const beginSegment = (): boolean => {
+		const old = recorderRef.current;
+		if (old && old.state !== "inactive") old.stop();
+		const recorder = openSegmentRecorder();
+		if (recorder === null) return false;
 		recorder.start(100);
+		lastChunkAtRef.current = performance.now();
 		return true;
 	};
 
@@ -439,7 +479,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 		}
 		vadRef.current.reset();
 		loopRef.current = true;
-		if (!startSegmentRecorder()) {
+		if (!beginSegment()) {
 			setError("Recording failed — please try again.");
 			teardown();
 			return;
