@@ -114,6 +114,55 @@ it("one tap on Hands-free begins listening, with no second tap on Dictate", asyn
 	assert.deepEqual(p.errors, []);
 });
 
+it("resumes listening when a session switch remounts the composer", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	p.render(<HandsFreeControls key="conv1" {...controls(inserted)} />);
+	installFakeMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	await p.screen.findByRole("button", { name: "Stop" });
+	const calls = micCalls;
+	// The real session view keys its composer by conversation, so a switch remounts it (a key change
+	// here) with the mode remembered on: listening resumes there instead of sitting idle.
+	p.render(<HandsFreeControls key="conv2" {...controls(inserted)} />);
+	// The old tree's Stop is still on screen until the remount commits: its idle Dictate is the sign.
+	await p.screen.findByRole("button", { name: "Dictate" });
+	await p.screen.findByRole("button", { name: "Stop" });
+	assert.ok(micCalls > calls, "the remounted composer opened the mic again");
+	assert.deepEqual(p.errors, []);
+});
+
+it("does not open a second mic when another pane remounts while one listens", async () => {
+	const a: string[] = [];
+	const b: string[] = [];
+	const p = await startPage(false);
+	p.render(
+		<>
+			<HandsFreeControls key="a" {...controls(a)} />
+			<HandsFreeControls key="b" {...controls(b)} />
+		</>,
+	);
+	installFakeMic();
+	const [first] = await p.screen.findAllByRole("button", { name: "Hands-free" });
+	await p.user.click(first!);
+	await p.screen.findAllByRole("button", { name: "Stop" });
+	assert.equal(p.screen.getAllByRole("button", { name: "Stop" }).length, 1);
+	const calls = micCalls;
+	// The second pane remounts with resume on while the first holds the mic: it says so, opens nothing.
+	p.render(
+		<>
+			<HandsFreeControls key="a" {...controls(a)} />
+			<HandsFreeControls key="b2" {...controls(b)} />
+		</>,
+	);
+	const alert = await p.screen.findByRole("alert");
+	assert.match(alert.textContent ?? "", /already listening in another pane/);
+	assert.equal(micCalls, calls);
+	assert.equal(p.screen.getAllByRole("button", { name: "Stop" }).length, 1);
+	assert.deepEqual(p.errors, []);
+});
+
 it("loading with Hands-free remembered on does not start listening by itself", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(true);
