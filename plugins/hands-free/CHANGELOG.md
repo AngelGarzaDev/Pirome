@@ -39,6 +39,11 @@
 
 ### Fixed
 
+- Barge-in did not fire while a reply clip was still being generated: stopping aborted only the
+  latest speech fetch (the prefetch overwrote its controller), so the in-flight generation ran on,
+  and speech barged in during generation was dropped with the other playback slices. Stop now aborts
+  every in-flight speech fetch, and mic slices are buffered (header-first, capped) while a reply
+  loads or plays so barged speech survives as the next turn.
 - Read-aloud went silent between chunks: each clip was fetched only after the previous one ended, so
   a slow (or cold) speech service left a generation-length gap that read as the reading having
   stopped. The next chunk now fetches while the current clip plays, so clips follow back to back.

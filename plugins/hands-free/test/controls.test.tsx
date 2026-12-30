@@ -960,20 +960,10 @@ it("clears a dictation failure alert when a later segment transcribes", async ()
 	}
 });
 
-/** Counts abort() calls: the mount replay's cleanup aborts at mount; barge-in's stop must abort again
- * after the level rises. (Stand-ins replay mounts and cancel mount-effect playback, so the abort
- * call — not audio output — is the observable.) */
-class CountingAbortController extends AbortController {
-	static aborts = 0;
-	override abort(): void {
-		CountingAbortController.aborts += 1;
-		super.abort();
-	}
-}
-
 /** Barge-in rig: hands-free listening with a controllable analyser level, and a speak route whose
- * fetch stays in flight (ignoring its signal) so the play attempt — and its registered interrupt —
- * stay alive through the level rise. */
+ * fetch stays in flight for a while (ignoring its signal) so the play attempt — and its registered
+ * interrupt — stay alive through the level rise. (Stand-ins replay mounts and cancel mount-effect
+ * playback itself, so what is observable is the recovery: barged speech transcribed and sent.) */
 async function bargeRig(echoCancellation: boolean) {
 	const inserted: string[] = [];
 	const p = await startPage(true);
@@ -982,33 +972,27 @@ async function bargeRig(echoCancellation: boolean) {
 	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
 	const realFetch = globalThis.fetch;
 	const realAudio = globalThis.Audio;
-	const realAbort = globalThis.AbortController;
 	const realCreate = URL.createObjectURL;
 	const realRevoke = URL.revokeObjectURL;
 	SlowAudio.instances = [];
-	CountingAbortController.aborts = 0;
 	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
 	Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: SlowAudio });
-	Object.defineProperty(globalThis, "AbortController", {
-		configurable: true,
-		writable: true,
-		value: CountingAbortController,
-	});
 	URL.createObjectURL = () => "blob:fake";
 	URL.revokeObjectURL = () => {};
-	let speakCalls = 0;
+	const dictated: string[] = [];
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	Object.assign(globalThis, {
-		fetch: async (url: unknown) => {
+		fetch: async (url: unknown, init?: { body?: unknown }) => {
 			if (String(url).includes("speak")) {
-				speakCalls += 1;
 				return await new Promise((resolve) => {
 					timer = setTimeout(() => {
 						resolve({ ok: true, status: 200, blob: async () => new Blob(["audio"]) });
-					}, 4000);
+					}, 1200);
 				});
 			}
 			if (String(url).includes("dictate-turn")) {
+				const body = JSON.parse(String(init?.body ?? "{}")) as { text?: unknown };
+				dictated.push(typeof body.text === "string" ? body.text : "");
 				return { ok: true, status: 200, json: async () => ({ sent: true }) };
 			}
 			return { ok: true, status: 200, json: async () => ({ text: "next turn" }) };
@@ -1019,17 +1003,12 @@ async function bargeRig(echoCancellation: boolean) {
 		if (timer !== undefined) clearTimeout(timer);
 		Object.assign(globalThis, { fetch: realFetch });
 		Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
-		Object.defineProperty(globalThis, "AbortController", {
-			configurable: true,
-			writable: true,
-			value: realAbort,
-		});
 		URL.createObjectURL = realCreate;
 		URL.revokeObjectURL = realRevoke;
 		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
 		Object.assign(globalThis, { MediaRecorder: prevRecorder });
 	};
-	return { p, inserted, restore, speakCalls: () => speakCalls, aborts: () => CountingAbortController.aborts };
+	return { p, inserted, restore, dictated };
 }
 
 async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: string): Promise<void> {
@@ -1047,7 +1026,7 @@ async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: s
 	);
 }
 
-it("barge-in: sustained speech over a reply stops it when echo cancellation applied", async () => {
+it("barge-in: speech over a loading/playing reply is kept, transcribed and sent as the next turn", async () => {
 	const rig = await bargeRig(true);
 	const { p, inserted, restore } = rig;
 	try {
@@ -1057,25 +1036,23 @@ it("barge-in: sustained speech over a reply stops it when echo cancellation appl
 		await p.screen.findByRole("button", { name: "Dictate" });
 		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
 		await p.screen.findByRole("button", { name: "Stop" });
-		const abortsAtLevelUp = rig.aborts();
-		const levelUpAt = Date.now();
+		// Speak over the reply for a moment, then stop: the interrupt fires on the sustained speech,
+		// the buffered slices become the segment, and the pause after ends it as a turn.
 		FakeAnalyser.level = 40;
-		const deadline = Date.now() + 4000;
-		while (rig.aborts() <= abortsAtLevelUp && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		FakeAnalyser.level = 0;
+		const deadline = Date.now() + 8000;
+		while (rig.dictated.length < 1 && Date.now() < deadline) {
 			await new Promise((r) => setTimeout(r, 25));
 		}
-		FakeAnalyser.level = 0;
-		assert.ok(
-			rig.aborts() > abortsAtLevelUp,
-			"aborts=" + String(rig.aborts()) + " atLevelUp=" + String(abortsAtLevelUp) + " levelUpAt=" + String(levelUpAt),
-		);
+		assert.deepEqual(rig.dictated, ["next turn"]);
 		assert.deepEqual(p.errors, []);
 	} finally {
 		restore();
 	}
 });
 
-it("barge-in stays off when echo cancellation did not apply (plain turn-taking)", async () => {
+it("barge-in stays off when echo cancellation did not apply (speech over a reply is dropped)", async () => {
 	const rig = await bargeRig(false);
 	const { p, inserted, restore } = rig;
 	try {
@@ -1085,11 +1062,12 @@ it("barge-in stays off when echo cancellation did not apply (plain turn-taking)"
 		await p.screen.findByRole("button", { name: "Dictate" });
 		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
 		await p.screen.findByRole("button", { name: "Stop" });
-		const abortsAtLevelUp = rig.aborts();
 		FakeAnalyser.level = 40;
 		await new Promise((resolve) => setTimeout(resolve, 900));
 		FakeAnalyser.level = 0;
-		assert.equal(rig.aborts(), abortsAtLevelUp, "no abort from the speech over the reply");
+		// Give any (wrongly) seeded segment its silence window to end in.
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		assert.deepEqual(rig.dictated, []);
 		assert.deepEqual(p.errors, []);
 	} finally {
 		restore();
