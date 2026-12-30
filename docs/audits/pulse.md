@@ -78,25 +78,29 @@ stored data is listed under "Flagged, not changing now".
   `checkCatalog` helper is not exported by 1.11.0's `/v1/testing`, so this
   replicates its check locally).
 
-## Flagged, not changing now
+## Flagged — resolved in the follow-up
 
-- Browser notifications (and blocked-event creation) ignore the per-kind
-  prefs: turning "Sessions blocked on you" off still yields browser
-  notifications. Fixing changes visible behavior — owner decision.
-- Toast/notification place text is the inbox row's raw path incl. the stored
-  root name; built-ins strip it to "Global". Changing toast text — flagged.
-- German catalog absent (English-only). Adding `de` changes German-locale
-  text — flagged for translation review.
-- `PulseSessionMark`'s `working` look diverges from the built-in comet (dead
-  branch in 1.11's coding composition). Aligning the look is visual — flagged.
-- `BrowserPref` is per-person while Notification permission is per-browser;
-  a second browser shows "on" while inert. Needs a semantics decision.
-- `useRoute` comes from `/v1/web/kit` (author index has no equivalent in
-  1.11.0; built-in page plugins import it the same way). Upstream matter.
-- The `angel.pulse` → `pirome.pulse` rename (already in `[Unreleased]`)
-  resets stored preferences by design. Not revisiting.
-- Blocked state has no screen-reader announcement beyond the mark's own
-  label; the token receives no row in 1.11.0. Owner decision if wanted.
+All of these were flagged in the first pass and implemented in
+`agent/rome-pulse-flagged`, except the two marked settled/upstream:
+
+- Browser notifications (and blocked-event retention) now honor the per-kind
+  prefs: `alertShowable` requires the kind's preference, and the notification
+  pass skips kinds that are off.
+- Toast/notification place text mirrors the Inbox reading: the stored root
+  name stripped (`placeAt`, coding's inbox-parts pattern), the root itself
+  read as "Global".
+- German catalog added (en+de render-tested).
+- `PulseSessionMark`'s working branch draws the transcript's comet
+  (`WorkingMark`), as the coding composition does.
+- BrowserPref semantics: the switch shows the effective state (preference and
+  this browser's permission together, `browserNotificationsActive`); a
+  preference on without this browser's grant reads off with the reason named
+  under the row.
+- Blocked count is announced to screen readers (visually hidden `aria-live`
+  region in the hold), independent of toasts.
+- `useRoute` from `/v1/web/kit`: still upstream (no author-index equivalent
+  in 1.11.0); unchanged.
+- `angel.pulse` → `pirome.pulse` rename: settled, unchanged.
 
 ## Done when
 

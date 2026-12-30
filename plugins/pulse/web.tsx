@@ -2,7 +2,7 @@
 // toasts at the window bottom, the tab title's waiting count, and browser notifications while the tab is hidden or
 // unfocused — and its rows in Your settings. The rail pulse itself is rail.tsx's; both read alerts.ts.
 
-import { Notice } from "@earendil-works/elanor-react";
+import { Notice, Text } from "@earendil-works/elanor-react";
 import {
 	type Context,
 	defineFacet,
@@ -25,13 +25,13 @@ import {
 	useMe,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
+import { usePlaceAt, useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type PreferenceControlProps, preferenceView, usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyBlocked, dismissPulse, focusedSession, type PulseEvent, prunePulse, usePulse } from "./alerts.ts";
 import { messages } from "./messages.ts";
-import { BlockedPref, BrowserPref, FinishedPref, ToastsPref } from "./own.ts";
+import { BlockedPref, BrowserPref, browserNotificationsActive, FinishedPref, ToastsPref } from "./own.ts";
 import styles from "./pulse.module.css";
 import { contributeRail, PulseSessionMark } from "./rail.tsx";
 
@@ -67,6 +67,7 @@ function PulseHold() {
 	const [toastsPref] = usePreference(ToastsPref);
 	const [browserPref] = usePreference(BrowserPref);
 	const state = usePulse();
+	const placeAt = usePlaceAt();
 	const hold = useHeld(RequestInbox, person === undefined ? undefined : {}, ["revision"]);
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const revision = held?.data.revision;
@@ -95,7 +96,9 @@ function PulseHold() {
 					...reply.value.rows.map((row) => ({
 						request: row.request,
 						workspace: row.workspace,
-						place: row.place,
+						// The inbox's own reading (coding's inbox-parts): the stored root name stripped, the root
+						// itself read as "Global" — never the raw stored path a toast would otherwise name.
+						place: placeAt(row.workspace, row.place.replace(/^Root › /, "")),
 						why: row.why,
 					})),
 				);
@@ -107,13 +110,21 @@ function PulseHold() {
 		return () => {
 			live = false;
 		};
-	}, [held, revision, overlap]);
+	}, [held, revision, overlap, placeAt]);
 
 	// A new alert, while the tab is hidden or unfocused and the session is not the one on screen: the browser's own notification.
+	// A notification is an alert of its kind: its kind's preference off silences it, browser pref or not.
 	const events = state.events;
 	useEffect(() => {
-		if (!browserPref || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+		if (
+			!browserNotificationsActive(
+				browserPref,
+				typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+			)
+		)
+			return;
 		for (const event of events) {
+			if (event.kind === "blocked" ? !blockedPref : !finishedPref) continue;
 			if (notified.current.has(event.id)) continue;
 			notified.current.add(event.id);
 			if (event.session === focused) continue;
@@ -132,7 +143,7 @@ function PulseHold() {
 				reportError("pulse: browser notification", failure);
 			}
 		}
-	}, [events, browserPref, t, links, focused]);
+	}, [events, browserPref, blockedPref, finishedPref, t, links, focused]);
 
 	// Alerts no enabled consumer can still show are dropped (after the notification pass above read them), and
 	// notified ids go with their event, so retained state stays bounded while its consumers are off.
@@ -146,7 +157,18 @@ function PulseHold() {
 
 	useWaitingTitle(blockedPref ? state.blocked.size : 0);
 	useBlockedAnnotation(blockedPref, state.blocked, focused);
-	return <Toasts />;
+	// The blocked count, announced: a screen reader hears arrivals even where no mark carries a row (the token
+	// receives none in 1.11.0) and toasts are off. Empty while nothing waits (or the kind is off), so a clear
+	// is silent rather than announced as a kind of event.
+	const blockedCount = blockedPref ? state.blocked.size : 0;
+	return (
+		<>
+			<output aria-live="polite" className={styles.srOnly}>
+				{blockedCount > 0 ? t("blockedAnnouncement", blockedCount) : ""}
+			</output>
+			<Toasts />
+		</>
+	);
 }
 
 /**
@@ -450,14 +472,49 @@ export function ToastsRow(props: PreferenceControlProps) {
 	return prefRow(props, value, set, "toasts");
 }
 
-/** The browser-notifications switch: turning it on asks the browser's permission in the press (a gesture, as browsers require); refused or dismissed leaves it off. */
+/** This browser's Notification permission now ("unsupported" where the API is absent: an insecure context). */
+function browserPermission(): string {
+	return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+}
+
+/**
+ * The browser-notifications switch: turning it on asks this browser's permission in the press (a gesture, as
+ * browsers require); refused or dismissed leaves it off. The switch shows the *effective* state here — the
+ * per-person preference and this browser's permission together (`browserNotificationsActive`) — so a
+ * preference turned on in another browser reads off (with the reason named) until this browser grants,
+ * never a misleading "on" over an inert browser.
+ */
 export function BrowserRow(props: PreferenceControlProps) {
 	const [value, set] = usePreference(BrowserPref);
+	const [permission, setPermission] = useState(browserPermission);
+	const { t } = useMessages(messages);
 	const action = useAction();
+	useEffect(() => {
+		let live = true;
+		let status: PermissionStatus | undefined;
+		const watch = () => {
+			if (status !== undefined) setPermission(status.state);
+		};
+		try {
+			void navigator.permissions?.query({ name: "notifications" }).then((queried) => {
+				if (!live) return;
+				status = queried;
+				queried.onchange = watch;
+				watch();
+			});
+		} catch {
+			// No Permissions surface: the mount read stands.
+		}
+		return () => {
+			live = false;
+			if (status !== undefined) status.onchange = null;
+		};
+	}, []);
+	const active = browserNotificationsActive(value, permission);
 	return (
 		<>
 			<SwitchRow
-				checked={value}
+				checked={active}
 				data={{ "data-pulse-pref": "browser" }}
 				description={props.description}
 				label={props.label}
@@ -468,12 +525,18 @@ export function BrowserRow(props: PreferenceControlProps) {
 					}
 					if (typeof Notification === "undefined") return;
 					void Promise.resolve(Notification.requestPermission())
-						.then((permission) => {
-							if (permission === "granted") void action.run((ctx) => set(true, ctx));
+						.then((result) => {
+							setPermission(result);
+							if (result === "granted") void action.run((ctx) => set(true, ctx));
 						})
 						.catch((failure) => reportError("pulse: browser notification permission", failure));
 				}}
 			/>
+			{value && !active ? (
+				<li>
+					<Text>{t("browserNeedsPermission")}</Text>
+				</li>
+			) : null}
 			{action.error === undefined ? null : (
 				<li>
 					<ErrorLine text={action.error} />

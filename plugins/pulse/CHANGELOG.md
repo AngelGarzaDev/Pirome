@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Changed
+
+- Browser notifications now honor the per-kind preferences: with "Sessions blocked on you" (or "Sessions
+  that finished") off, that kind's arrivals no longer notify through the browser either. The Browser
+  notifications switch shows this browser's effective state — preference and this browser's permission
+  together — and names the missing permission under the row instead of reading a misleading "on". Toast
+  and notification place text now reads as the Inbox reads it (the stored root name stripped; the root
+  itself as "Global"). The working mark draws the transcript's comet, as the coding composition does.
+- Pulse now ships a German catalog alongside English, and announces the blocked count to screen readers
+  (a visually hidden live region) even where no mark carries a row.
+
 ### Fixed
 
 - Best-practices cleanup (Pi Roam 1.11.0): the finished-alert watcher now walks only the rail's open levels

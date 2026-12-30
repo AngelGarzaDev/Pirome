@@ -175,7 +175,11 @@ export function dismissPulse(id: string): void {
 	emit();
 }
 
-/** Whether any enabled consumer can still show an alert of `kind`: a toast (toasts on, its kind on) or a browser notification. */
+/**
+ * Whether any enabled consumer can still show an alert of `kind`: its kind's own preference must be on (a
+ * browser notification is an alert of that kind too — turning "blocked" off silences its notifications as
+ * well as its toasts), and a showing consumer (toasts or browser notifications) must be on.
+ */
 export function alertShowable(
 	kind: AlertKind,
 	prefs: {
@@ -185,8 +189,8 @@ export function alertShowable(
 		readonly browser: boolean;
 	},
 ): boolean {
-	if (prefs.browser) return true;
-	return prefs.toasts && (kind === "blocked" ? prefs.blocked : prefs.finished);
+	const kindOn = kind === "blocked" ? prefs.blocked : prefs.finished;
+	return kindOn && (prefs.toasts || prefs.browser);
 }
 
 /** The events still showable under `prefs` (pure): an alert no enabled consumer can show is dropped, so retained state cannot grow while its consumers are off. */
