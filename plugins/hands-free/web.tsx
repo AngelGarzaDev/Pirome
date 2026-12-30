@@ -124,8 +124,9 @@ function writeResume(on: boolean): void {
 let micOwner: object | null = null;
 
 /**
- * The conversation whose composer last mounted with hands-free controls, this page's life: mounting for
- * a different one is a navigation, and hands-free belongs to the session it was turned on in.
+ * The real conversation whose composer last mounted with hands-free controls, this page's life: mounting
+ * for a different real one is a navigation, and hands-free belongs to the session it was turned on in.
+ * (The conversation-less composer before a session exists neither counts nor clears.)
  */
 let lastConversationKey: string | null = null;
 
@@ -154,7 +155,11 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 	const [listenOnActivate, setListenOnActivate] = useState<boolean>(() => readResume());
 	const conversation = where.conversation === undefined ? null : String(where.conversation);
 	const conversationKey = conversation ?? "";
+	// Only a mount for a different real conversation is a navigation: the composer before a session
+	// exists has no conversation yet, and mounting for the conversation its first message creates is
+	// that same session being born, not a navigation away from it.
 	useEffect(() => {
+		if (conversationKey === "") return;
 		if (lastConversationKey !== null && lastConversationKey !== conversationKey) {
 			writeResume(false);
 			setOn(false);
