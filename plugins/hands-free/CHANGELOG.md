@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- Read-aloud audio fetched fine but would not play: the page CSP's `media-src` blocked the blob URL
+  the fetched bytes play from (Firefox rejects it with NotSupportedError). The plugin now contributes
+  `media-src blob:` to the page CSP, as the Files viewer does for its pictures.
 - The filter hid a going run's live line too, so the transcript's bottom showed no "Working…" text or comet
   while the agent worked — a blank bottom with no sign anything was happening. The live line (its working
   comet drawn only while the run goes on) now stays visible while hands-free is on; its settled summary hides
