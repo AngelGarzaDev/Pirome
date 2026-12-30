@@ -3,7 +3,7 @@
 // writes it (web.tsx, from the person's RequestInbox; rail.tsx, from rail rows), the rail pulse and the toast
 // host read it. Pure diffing lives here so it is testable without a page.
 
-import type { SessionId } from "@earendil-works/pi-roam/v1";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { Route } from "@earendil-works/pi-roam/v1/web/kit";
 import { useSyncExternalStore } from "react";
 
@@ -15,7 +15,8 @@ export type PulseEvent = {
 	/** Its key: the request's id for a blocked alert, `<session>:<answeredAt>` for a finished one. */
 	readonly id: string;
 	readonly kind: AlertKind;
-	readonly session: SessionId;
+	/** The workspace the alert is about (a session's, where the route or inbox row names one). */
+	readonly session: WorkspaceId;
 	/** The session's name, as the inbox row or rail row gives it. */
 	readonly place: string;
 	/** Why it waits (a blocked alert's request words), where given. */
@@ -26,14 +27,14 @@ export type PulseEvent = {
 /** An actionable inbox row, as the watcher reads it (see `RequestInbox`'s page). */
 export type BlockedRow = {
 	readonly request: string;
-	readonly workspace: SessionId;
+	readonly workspace: WorkspaceId;
 	readonly place: string;
 	readonly why: string;
 };
 
 /** What the rail shows of a session row, for the finished diff. */
 export type SeenRow = {
-	readonly session: SessionId;
+	readonly session: WorkspaceId;
 	readonly place: string;
 	/** The row's status in `markOf`'s words ("working" while a run is under way). */
 	readonly status: string;
@@ -42,10 +43,11 @@ export type SeenRow = {
 };
 
 type State = {
-	readonly blocked: ReadonlySet<SessionId>;
+	readonly blocked: ReadonlySet<WorkspaceId>;
 	readonly events: readonly PulseEvent[];
 	/** Whether the inbox has been read once (its first read seeds silently: alerts are for arrivals, not history). */
 	seeded: boolean;
+	/** Request ids currently actionable (their events may still be live; older ones are forgotten). */
 	seen: ReadonlySet<string>;
 };
 
@@ -107,14 +109,16 @@ export type Seen = { readonly status: string; readonly answeredAt: number };
 /**
  * Diffs rail rows against what was seen of each session: a session whose run was working and now stands
  * finished (idle or unread, not working, not failed) with a newer answer alerts once. Pure: the caller keeps
- * the returned map. A session seen first at rest alerts never; its return to working re-arms it.
+ * the returned map. A session seen first at rest alerts never; its return to working re-arms it. The next
+ * map holds only the sessions in `rows`: one absent from the level is forgotten, so a finish that happened
+ * while it was out of the open levels never alerts when it returns.
  */
 export function finishedEvents(
-	seen: ReadonlyMap<SessionId, Seen>,
+	seen: ReadonlyMap<WorkspaceId, Seen>,
 	rows: readonly SeenRow[],
 	now: number,
-): { readonly next: Map<SessionId, Seen>; readonly events: readonly PulseEvent[] } {
-	const next = new Map(seen);
+): { readonly next: Map<WorkspaceId, Seen>; readonly events: readonly PulseEvent[] } {
+	const next = new Map<WorkspaceId, Seen>();
 	const events: PulseEvent[] = [];
 	for (const row of rows) {
 		const before = seen.get(row.session);
@@ -153,10 +157,10 @@ export function applyFinished(events: readonly PulseEvent[]): void {
  * focus no chat, so they return `undefined`. Pure: the caller passes the page's route (`useRoute`), so
  * navigating to (or away from) a session is what changes the answer — never a stale address read.
  */
-export function focusedSession(route: Route): SessionId | undefined {
+export function focusedSession(route: Route): WorkspaceId | undefined {
 	if (route.kind !== "target" && route.kind !== "at") return undefined;
 	if (route.target.kind !== "workspace" || route.face.kind === "settings") return undefined;
-	return route.target.workspace as SessionId;
+	return route.target.workspace;
 }
 
 /** The alert state, live, for components (the hold writes it; the rail and toasts read it). */
@@ -168,5 +172,45 @@ export function usePulse(): State {
 export function dismissPulse(id: string): void {
 	if (!state.events.some((event) => event.id === id)) return;
 	state = { ...state, events: state.events.filter((event) => event.id !== id) };
+	emit();
+}
+
+/** Whether any enabled consumer can still show an alert of `kind`: a toast (toasts on, its kind on) or a browser notification. */
+export function alertShowable(
+	kind: AlertKind,
+	prefs: {
+		readonly blocked: boolean;
+		readonly finished: boolean;
+		readonly toasts: boolean;
+		readonly browser: boolean;
+	},
+): boolean {
+	if (prefs.browser) return true;
+	return prefs.toasts && (kind === "blocked" ? prefs.blocked : prefs.finished);
+}
+
+/** The events still showable under `prefs` (pure): an alert no enabled consumer can show is dropped, so retained state cannot grow while its consumers are off. */
+export function retainedEvents(
+	events: readonly PulseEvent[],
+	prefs: {
+		readonly blocked: boolean;
+		readonly finished: boolean;
+		readonly toasts: boolean;
+		readonly browser: boolean;
+	},
+): readonly PulseEvent[] {
+	return events.filter((event) => alertShowable(event.kind, prefs));
+}
+
+/** Drops the alerts no enabled consumer can still show (the page hold calls this after its notification pass). */
+export function prunePulse(prefs: {
+	readonly blocked: boolean;
+	readonly finished: boolean;
+	readonly toasts: boolean;
+	readonly browser: boolean;
+}): void {
+	const events = retainedEvents(state.events, prefs);
+	if (events.length === state.events.length) return;
+	state = { ...state, events };
 	emit();
 }
