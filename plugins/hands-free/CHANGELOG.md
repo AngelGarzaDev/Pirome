@@ -12,10 +12,12 @@
 
 ### Added
 
-- Barge-in: talk over a reply being read aloud and it stops, your speech becoming the next turn
-  instead of being dropped while the reply plays. Armed only when the browser confirms echo
-  cancellation actually applied to the mic track (track settings), so the speakers' own voice cannot
-  self-interrupt; without that confirmation, plain turn-taking stays.
+- Barge-in: talk over a reply being read aloud and it pauses, your speech becoming the next turn
+  instead of being dropped while the reply plays. Detection is adaptive (speech must clear the echo
+  floor measured during playback, sustained ~300 ms) and armed only when the browser confirms echo
+  cancellation actually applied to the mic track, so the speakers' own voice cannot self-interrupt.
+  The pause is tentative: if the barged speech transcribes to nothing, is discarded as a blip, or
+  fails transcription, the held reply resumes instead of staying stopped.
 - Dictated turns now tell the agent hands-free is on: each auto-sent turn goes to the agent as the
   person's own input with a short note appended to its text (drawn as the person's ordinary message;
   the note itself is never shown) asking the agent to shape only its reply to that message for the

@@ -175,17 +175,21 @@ function readAloudActive(): boolean {
 	return readAloudCount > 0;
 }
 
-/** Stops the read-aloud in flight (barge-in): registered by the playing foot, cleared as it ends. */
-let interruptReadAloud: (() => void) | null = null;
+/**
+ * The playing foot's barge-in controls, registered while a reply plays or waits held: pause (speech
+ * over it), resume (that speech turned out to be noise — the reply continues), drop (the speech
+ * became the next turn — the held reply is abandoned). Cleared when the foot finishes either way.
+ */
+type ReadAloudControl = { pause: () => void; resume: () => void; drop: () => void };
+let readAloudControl: ReadAloudControl | null = null;
 
 /**
- * Barge-in: sustained loudness over this level, for this long, while a reply plays stops the reply
- * and takes the person's speech as the next turn. Only armed when the browser confirms echo
- * cancellation actually applied to the mic track — without it the speakers' own voice would trigger
- * the interrupt the moment a reply starts.
+ * Barge-in sustain: speech louder than the echo floor being measured during playback (see
+ * DictateButton), held for this long, pauses the reply. Adaptive rather than a fixed loudness:
+ * without echo cancellation the speakers' own voice sits in the floor, and only speech well above
+ * it counts.
  */
-const BARGE_LEVEL = 0.03;
-const BARGE_MS = 400;
+const BARGE_MS = 300;
 
 /** The composer's hands-free controls (exported for page tests): the toggle beside Send, and — only while
  * hands-free is on — Dictate. Turning it on starts listening in the same tap (DictateButton's autoStart).
@@ -317,9 +321,14 @@ function DictateButtonInner({
 	const loopRef = useRef(false);
 	const taintedRef = useRef(false);
 	const lastChunkAtRef = useRef(0);
-	const bargeEnabledRef = useRef(false);
+	// Whether the browser confirms echo cancellation applied (lower adaptive factor when it does).
+	const aecConfirmedRef = useRef(false);
 	const bargeMsRef = useRef(0);
 	const lastBargeAtRef = useRef(0);
+	const echoFloorRef = useRef(0);
+	const wasReadAloudRef = useRef(false);
+	/** The segment being captured was seeded by a barge-in: its outcome resumes or drops the held reply. */
+	const segmentSeededRef = useRef(false);
 	// Slices heard while a reply loads or plays, kept (header first, capped) so speech barged in
 	// during generation is still there to transcribe when the interrupt fires.
 	const bargeBufferRef = useRef<Blob[]>([]);
@@ -379,9 +388,10 @@ function DictateButtonInner({
 		}
 	};
 
-	const transcribeSegment = async (blob: Blob, sendTurn: boolean) => {
+	const transcribeSegment = async (blob: Blob, sendTurn: boolean, seeded = false) => {
 		if (blob.size === 0) {
 			if (!cancelledRef.current) setError(t("noAudio"));
+			if (seeded && !cancelledRef.current) readAloudControl?.resume();
 			return;
 		}
 		try {
@@ -403,6 +413,8 @@ function DictateButtonInner({
 				const detail = await res.text().catch(() => "");
 				if (cancelledRef.current) return;
 				setError(messages.render(speechErrorMessage("Transcription", res.status, detail)));
+				// The barged speech was lost to a failed transcription: the held reply resumes.
+				if (seeded) readAloudControl?.resume();
 			} else {
 				const data = (await res.json()) as { text?: unknown };
 				const text = typeof data.text === "string" ? data.text : "";
@@ -418,18 +430,25 @@ function DictateButtonInner({
 						insert(text);
 						if (sendTurn) submitTurn();
 					}
+					// The barged speech became a turn (or waits in the composer as one): the held reply
+					// is abandoned, never resumed over it.
+					if (seeded) readAloudControl?.drop();
+				} else if (seeded && !cancelledRef.current) {
+					// Nothing was understood: noise, not a turn — the held reply resumes.
+					readAloudControl?.resume();
 				}
 			}
 		} catch {
 			if (!cancelledRef.current) {
 				setError(t("transcribeUnreachable"));
+				if (seeded) readAloudControl?.resume();
 			}
 		}
 	};
 
 	/** Segments transcribe in the order spoken, while capture of the next is already running. */
-	const enqueueSegment = (blob: Blob, sendTurn: boolean) => {
-		queueRef.current = queueRef.current.then(() => transcribeSegment(blob, sendTurn));
+	const enqueueSegment = (blob: Blob, sendTurn: boolean, seeded = false) => {
+		queueRef.current = queueRef.current.then(() => transcribeSegment(blob, sendTurn, seeded));
 	};
 
 	const analyserLevel = (): number => {
@@ -467,6 +486,7 @@ function DictateButtonInner({
 		chunksRef.current = [];
 		bargeBufferRef.current = [];
 		bargeSeededRef.current = false;
+		segmentSeededRef.current = false;
 		lastChunkAtRef.current = performance.now();
 		recorder.ondataavailable = (event) => {
 			if (recorderRef.current !== recorder || event.data.size === 0 || cancelledRef.current) return;
@@ -477,9 +497,14 @@ function DictateButtonInner({
 			// generating is not lost, slices are buffered from the recorder's header while it loads or
 			// plays (capped: at ~30s the recorder rotates, shedding the buffer with its header).
 			if (readAloudActive()) {
+				if (!wasReadAloudRef.current) {
+					echoFloorRef.current = 0;
+					bargeMsRef.current = 0;
+				}
+				wasReadAloudRef.current = true;
 				if (!bargeSeededRef.current) vadRef.current.reset();
 				taintedRef.current = true;
-				if (bargeEnabledRef.current && analyserRef.current !== null) {
+				if (aecConfirmedRef.current && analyserRef.current !== null) {
 					if (bargeSeededRef.current) {
 						chunksRef.current.push(event.data);
 					} else if (bargeBufferRef.current.length >= 300) {
@@ -490,23 +515,33 @@ function DictateButtonInner({
 					} else {
 						bargeBufferRef.current.push(event.data);
 					}
-					if (!bargeSeededRef.current && interruptReadAloud !== null) {
+					if (!bargeSeededRef.current && readAloudControl !== null) {
+						// Adaptive trigger: the echo floor is the speakers' own level during playback
+						// (attacking halfway to each new peak while idle, decaying slowly); speech must
+						// clear it by a factor (tighter with confirmed echo cancellation) for BARGE_MS.
+						const level = analyserLevel();
+						const floor = echoFloorRef.current;
+						const triggerLevel = Math.max(0.03, floor * 1.5);
+						if (bargeMsRef.current === 0) {
+							echoFloorRef.current = level > floor ? floor + (level - floor) * 0.5 : floor * 0.98;
+						}
 						const now = performance.now();
 						const dt =
 							lastBargeAtRef.current === 0 ? 100 : Math.min(500, Math.max(20, now - lastBargeAtRef.current));
 						lastBargeAtRef.current = now;
-						if (analyserLevel() > BARGE_LEVEL) bargeMsRef.current += dt;
-						else bargeMsRef.current = Math.max(0, bargeMsRef.current - dt * 2);
+						if (level > triggerLevel) bargeMsRef.current += dt;
+						else bargeMsRef.current = Math.max(0, bargeMsRef.current - dt);
 						if (bargeMsRef.current >= BARGE_MS) {
 							bargeMsRef.current = 0;
 							// Seed the segment with everything buffered since this recorder's header, credit
 							// the detector with the speech just detected (so a short barge phrase ends as a
-							// turn, not a discarded blip), then stop the reply.
+							// turn, not a discarded blip), then pause the reply (held, not dropped).
 							chunksRef.current = [...bargeBufferRef.current];
 							bargeSeededRef.current = true;
+							segmentSeededRef.current = true;
 							vadRef.current.reset();
-							vadRef.current.feed(BARGE_LEVEL + 0.1, 500);
-							interruptReadAloud();
+							vadRef.current.feed(0.1, 500);
+							readAloudControl.pause();
 						}
 					}
 				}
@@ -531,7 +566,10 @@ function DictateButtonInner({
 			chunksRef.current.push(event.data);
 			// The barge buffer mirrors the segment from this recorder's first slice (its header):
 			// a buffer started only when playback begins would seed a headerless, undecodable segment.
-			if (bargeEnabledRef.current && !bargeSeededRef.current) bargeBufferRef.current.push(event.data);
+			if (aecConfirmedRef.current && analyserRef.current !== null && !bargeSeededRef.current) {
+				bargeBufferRef.current.push(event.data);
+			}
+			wasReadAloudRef.current = false;
 			const now = performance.now();
 			const dt = Math.min(500, Math.max(20, now - lastChunkAtRef.current));
 			lastChunkAtRef.current = now;
@@ -546,10 +584,13 @@ function DictateButtonInner({
 			const kind = vad.feed(analyserLevel(), dt);
 			if (kind === "discarded") {
 				// A blip: shed the whole recorder (the next segment's header stays intact) and keep listening.
+				// A discarded barge-seeded segment was noise, not a turn: the held reply resumes.
+				const wasSeeded = segmentSeededRef.current;
 				if (!beginSegment() && loopRef.current) {
 					setError(t("recordingFailed"));
 					teardown();
 				}
+				if (wasSeeded) readAloudControl?.resume();
 				return;
 			}
 			if (kind !== "ended") {
@@ -563,7 +604,7 @@ function DictateButtonInner({
 			const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
 			chunksRef.current = [];
 			if (recorder.state !== "inactive") recorder.stop();
-			enqueueSegment(blob, true);
+			enqueueSegment(blob, true, segmentSeededRef.current);
 			if (loopRef.current && !cancelledRef.current && !beginSegment()) {
 				setError(t("recordingFailed"));
 				teardown();
@@ -589,7 +630,10 @@ function DictateButtonInner({
 			// With a detector, a manually stopped silence is nothing to transcribe; without one
 			// (a browser with no AudioContext) whatever was recorded goes to transcription.
 			if (hasDetector && !hadSpeech) return;
-			enqueueSegment(blob, false);
+			// A manually stopped barge-seeded segment was not sent as a turn: the held reply is
+			// abandoned with listening, as any manual stop abandons the current stretch.
+			if (segmentSeededRef.current) readAloudControl?.drop();
+			enqueueSegment(blob, false, segmentSeededRef.current);
 		};
 		return recorder;
 	};
@@ -687,15 +731,18 @@ function DictateButtonInner({
 			return;
 		}
 		streamRef.current = stream;
-		// Barge-in only where echo cancellation demonstrably applied to this track (see BARGE_LEVEL):
-		// a browser that reports anything else keeps plain turn-taking.
+		// Whether echo cancellation demonstrably applied to this track arms barge-in at all (see the
+		// slice handler): without it the speakers' own voice would trigger — and transcribe as — a turn.
 		try {
-			bargeEnabledRef.current = stream.getAudioTracks()[0]?.getSettings().echoCancellation === true;
+			aecConfirmedRef.current = stream.getAudioTracks()[0]?.getSettings().echoCancellation === true;
 		} catch {
-			bargeEnabledRef.current = false;
+			aecConfirmedRef.current = false;
 		}
 		bargeMsRef.current = 0;
 		lastBargeAtRef.current = 0;
+		echoFloorRef.current = 0;
+		wasReadAloudRef.current = false;
+		segmentSeededRef.current = false;
 		// The detector: loudness from an analyser on the same stream. Unavailable (no AudioContext)
 		// just means the manual Stop ends segments.
 		try {
@@ -818,14 +865,16 @@ export function AutoReadFoot(props: AnswerFootProps) {
 	// Every speech fetch in flight (the current clip's plus its prefetch): stop must abort them all,
 	// or a generation already under way runs to completion after a barge-in.
 	const fetchControllersRef = useRef(new Set<AbortController>());
+	const playStateRef = useRef<"idle" | "playing" | "held" | "done">("idle");
+	const nextIndexRef = useRef(0);
 
 	const revokeAll = () => {
 		for (const url of urlsRef.current) URL.revokeObjectURL(url);
 		urlsRef.current = [];
 	};
 
-	const stop = () => {
-		READ_ALOUD.add(props.answer.key);
+	/** Tears down the in-flight playback (fetches aborted, audio paused) without deciding its fate. */
+	const teardownPlayback = () => {
 		cancelledRef.current = true;
 		for (const controller of fetchControllersRef.current) controller.abort();
 		fetchControllersRef.current.clear();
@@ -836,6 +885,26 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		if (audio) audio.pause();
 		audioRef.current = null;
 		revokeAll();
+	};
+
+	const stop = () => {
+		READ_ALOUD.add(props.answer.key);
+		playStateRef.current = "done";
+		teardownPlayback();
+		setError(null);
+	};
+
+	/** Barge-in pause: the reply waits held (its current chunk unplayed) until resume or drop. */
+	const pausePlayback = () => {
+		if (playStateRef.current !== "playing") return;
+		playStateRef.current = "held";
+		teardownPlayback();
+	};
+
+	/** The held reply is abandoned because the person's speech became the next turn. */
+	const dropPlayback = () => {
+		playStateRef.current = "done";
+		teardownPlayback();
 		setError(null);
 	};
 
@@ -845,10 +914,17 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		const generation = generationRef.current;
 		setError(null);
 		readAloudCount += 1;
-		// Barge-in stops this playback through stop() (which also marks the answer read, so it never
-		// resumes): registered for this play only, cleared below if still ours.
-		const interrupt = () => stop();
-		interruptReadAloud = interrupt;
+		// Barge-in controls for this playback: pause holds it, resume continues from the chunk that
+		// was cut off, drop abandons it. Registered for this foot's life until done.
+		const control: ReadAloudControl = {
+			pause: () => pausePlayback(),
+			resume: () => {
+				if (playStateRef.current === "held") void playRef.current();
+			},
+			drop: () => dropPlayback(),
+		};
+		playStateRef.current = "playing";
+		readAloudControl = control;
 		// One chunk fetched as a playable blob URL, or null when stopped/superseded or the route answered
 		// an error (already shown). The next chunk fetches while the current clip plays, so clips follow
 		// back to back instead of a generation-length silence between them (a cold local TTS model can
@@ -881,10 +957,11 @@ export function AutoReadFoot(props: AnswerFootProps) {
 			return url;
 		};
 		try {
+			const startIndex = nextIndexRef.current;
 			let pending: Promise<string | null> | undefined =
-				chunks.length === 0 ? undefined : fetchClip(chunks[0] as string);
+				startIndex >= chunks.length ? undefined : fetchClip(chunks[startIndex] as string);
 			pending?.catch(() => {});
-			for (let index = 0; index < chunks.length; index++) {
+			for (let index = startIndex; index < chunks.length; index++) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
 				const clip = pending;
 				const next = chunks[index + 1];
@@ -902,6 +979,8 @@ export function AutoReadFoot(props: AnswerFootProps) {
 					audio.play().catch(reject);
 				});
 				pendingRef.current = null;
+				// Only a clip heard to its end advances: one cut off by a barge pause replays on resume.
+				if (!cancelledRef.current && generationRef.current === generation) nextIndexRef.current = index + 1;
 				URL.revokeObjectURL(url);
 				const urlIndex = urlsRef.current.indexOf(url);
 				if (urlIndex >= 0) urlsRef.current.splice(urlIndex, 1);
@@ -913,7 +992,8 @@ export function AutoReadFoot(props: AnswerFootProps) {
 			}
 		} finally {
 			readAloudCount = Math.max(0, readAloudCount - 1);
-			if (interruptReadAloud === interrupt) interruptReadAloud = null;
+			if (playStateRef.current === "playing") playStateRef.current = "done";
+			if (playStateRef.current === "done" && readAloudControl === control) readAloudControl = null;
 			if (generationRef.current === generation) {
 				revokeAll();
 			}
@@ -922,6 +1002,8 @@ export function AutoReadFoot(props: AnswerFootProps) {
 
 	useEffect(() => {
 		return () => {
+			// A mount replay leaves the reply held (resumable), not dropped: setup runs again here.
+			if (playStateRef.current === "playing") playStateRef.current = "held";
 			cancelledRef.current = true;
 			for (const controller of fetchControllersRef.current) controller.abort();
 			fetchControllersRef.current.clear();
