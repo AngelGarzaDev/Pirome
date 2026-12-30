@@ -2,7 +2,7 @@
 // off brings every row back; other conversations on the page are untouched.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyHandsFree, applyHandsFreeTo, isConversationRow, isRequestRow } from "../filter.ts";
+import { applyHandsFree, applyHandsFreeTo, isConversationRow, isRequestRow, isWorkingRow } from "../filter.ts";
 
 function fixture() {
 	document.body.innerHTML =
@@ -13,6 +13,8 @@ function fixture() {
 		'<div data-row-key="p1"><div data-transcript-activity=""><div data-transcript-call="bash" data-status="failed">x</div></div></div>' +
 		'<div data-row-key="m1"><div data-transcript-marker="compacted">summary</div></div>' +
 		'<div data-row-key="q1"><div data-transcript-entry="pi.things.request">Which option?</div></div>' +
+		// A going run's live line, as the transcript draws it: its activity line with the working comet.
+		'<div data-row-key="live1"><div data-transcript-activity=""><span data-transcript-working="">comet</span>Working…</div></div>' +
 		"</section>" +
 		'<section data-transcript="c2"><div data-row-key="u2"><div data-transcript-user="own">Other</div></div></section>';
 	const section = document.querySelector('section[data-transcript="c1"]') as Element;
@@ -27,7 +29,7 @@ describe("hands-free filter", () => {
 		const rows = Array.from(section.querySelectorAll("[data-row-key]"));
 		assert.deepEqual(
 			rows.map((row) => isConversationRow(row)),
-			[true, true, false, false, false, false],
+			[true, true, false, false, false, false, false],
 		);
 	});
 
@@ -36,16 +38,25 @@ describe("hands-free filter", () => {
 		const rows = Array.from(section.querySelectorAll("[data-row-key]"));
 		assert.deepEqual(
 			rows.map((row) => isRequestRow(row)),
-			[false, false, false, false, false, true],
+			[false, false, false, false, false, true, false],
 		);
 	});
 
-	it("on keeps conversation and request rows; off brings every row back", () => {
+	it("classifies only a going run's line as working (a settled activity row is not)", () => {
+		const { section } = fixture();
+		const rows = Array.from(section.querySelectorAll("[data-row-key]"));
+		assert.deepEqual(
+			rows.map((row) => isWorkingRow(row)),
+			[false, false, false, false, false, false, true],
+		);
+	});
+
+	it("on keeps conversation, request and live working rows; off brings every row back", () => {
 		const { section, shown } = fixture();
 		applyHandsFree(section, true);
-		assert.deepEqual(shown(), [true, true, false, false, false, true]);
+		assert.deepEqual(shown(), [true, true, false, false, false, true, true]);
 		applyHandsFree(section, false);
-		assert.deepEqual(shown(), [true, true, true, true, true, true]);
+		assert.deepEqual(shown(), [true, true, true, true, true, true, true]);
 	});
 
 	it("filters only the named conversation", () => {

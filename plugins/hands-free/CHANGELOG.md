@@ -15,6 +15,10 @@
   `arrived` already true, so watching for its false-to-true transition never fired. A foot mounting
   into an already hands-free session now reads its just-arrived answer once; historical answers and
   answers present when hands-free is turned on stay silent.
+- The filter hid a going run's live line too, so the transcript's bottom showed no "Working…" text or comet
+  while the agent worked — a blank bottom with no sign anything was happening. The live line (its working
+  comet drawn only while the run goes on) now stays visible while hands-free is on; its settled summary hides
+  again like every other finished work row.
 - Detector-completed turns were transcribed and inserted but never sent: the agent received nothing
   until the composer was submitted by hand. A detector-ended segment now submits the composer (the
   composer's own submit action) as the turn.
