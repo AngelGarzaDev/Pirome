@@ -64,8 +64,10 @@ services:
     tmpfs:
       # Writable scratch for session tools, and the embedded Caddy
       # proxy's data/config homes (the entrypoint points XDG at /tmp);
-      # the root filesystem stays read-only.
-      - /tmp:size=1g
+      # the root filesystem stays read-only. 4g because session test runs
+      # (bundles, browser profiles) filled 1g — tmpfs only takes the memory
+      # it actually uses.
+      - /tmp:size=4g
     read_only: true
     user: "1000:1000"
     cap_drop:
