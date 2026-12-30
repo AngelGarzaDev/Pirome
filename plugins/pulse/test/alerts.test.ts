@@ -16,7 +16,7 @@ import {
 	retainedEvents,
 	type SeenRow,
 } from "../alerts.ts";
-import { browserNotificationsActive } from "../own.ts";
+import { browserNotificationsActive, legacyCopy } from "../own.ts";
 
 const s1 = ids.workspace("s1");
 const s2 = ids.workspace("s2");
@@ -69,6 +69,18 @@ it("prunes alerts no enabled consumer can show, and keeps the rest", () => {
 	prunePulse({ ...off, browser: true, blocked: true });
 	assert.equal(pulseState().events.length, 1);
 	dismissPulse(pulseState().events[0]!.id);
+});
+
+it("copies a legacy preference only over an untouched default it was chosen away from", () => {
+	// Current at its default, legacy chosen off it: the pre-rename choice migrates.
+	assert.equal(legacyCopy(true, false, true), true);
+	assert.equal(legacyCopy(false, true, false), true);
+	// Current already chosen (off its default): the newer word stands, whatever legacy held.
+	assert.equal(legacyCopy(false, true, true), false);
+	assert.equal(legacyCopy(true, false, false), false);
+	// Legacy never chosen: nothing to copy, at any current value.
+	assert.equal(legacyCopy(true, true, true), false);
+	assert.equal(legacyCopy(false, false, true), false);
 });
 
 it("fires browser notifications only where the preference and this browser's permission agree", () => {
