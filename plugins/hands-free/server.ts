@@ -4,6 +4,7 @@ import {
 	defineFacet,
 	type Host,
 	method,
+	type PersonId,
 	type PiRoamPrincipal,
 	reportError,
 	type SessionId,
@@ -12,14 +13,13 @@ import {
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Http, type HttpResponse, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { SpeechKind, SpeechSettings, TurnNote } from "./contract.ts";
+import { DictatedTurn, SpeechKind, SpeechSettings } from "./contract.ts";
 import { handsFreePlugin } from "./plugin.ts";
 import {
 	buildSpeakRequest,
 	buildTranscribeRequest,
 	cleanSettings,
 	DEFAULT_SETTINGS,
-	deliverTurnNote,
 	HANDS_FREE_TURN_NOTE,
 	resolveSecretRef,
 	type SpeechSettingsValue,
@@ -318,70 +318,60 @@ async function speak(
 }
 
 /**
- * Places one dictated turn's hands-free note into its session (`POST` from the page right after a
- * dictated turn is submitted): the plugin's own input, steered into the run that turn started so
- * the agent reads it before its reply — placed only once that run is seen working, and dropped
- * (answered `placed: false`, no error) if it never shows. The page's sign-in is the only authority
- * needed: the note says nothing the signer did not just dictate in this session. A session that
- * cannot be read or written is a logged failure, never a silent drop.
+ * Sends one dictated turn to its session's agent (`POST` from the page in place of the composer's
+ * submit, for a detector-ended segment): the person's own input, authored by the signed-in
+ * principal (never by anything the request claims), with the hands-free note appended to its text
+ * and the person's words drawn cleanly by the `DictatedTurn` entry renderer. One input, one answer:
+ * the note must ride inside the turn — as a separate steered input it earned a second, empty answer
+ * whose read-aloud played over the real reply. When the conversation is working the turn waits
+ * behind the run (`followUp`), as a submitted message would.
  */
-async function turnNote(
+async function dictatedTurn(
 	request: { body: (max: number) => AsyncIterable<Uint8Array> },
 	serverHost: Pick<Host<PiRoamPrincipal>, "root">,
-	ctx: { principal?: { kind?: string } },
+	ctx: { principal?: { kind?: string; person?: PersonId; name?: string } },
 ): Promise<HttpResponse> {
-	if (ctx.principal?.kind !== "person") {
+	const principal = ctx.principal;
+	if (principal?.kind !== "person" || principal.person === undefined || principal.name === undefined) {
 		return { kind: "error", status: 403, message: "You must be signed in to dictate." };
 	}
-	let body: { session?: unknown; conversation?: unknown; requestId?: unknown };
+	let body: { session?: unknown; conversation?: unknown; text?: unknown; requestId?: unknown };
 	try {
-		const bytes = await readBody(request, 16 * 1024);
+		const bytes = await readBody(request, 128 * 1024);
 		body = JSON.parse(new TextDecoder().decode(bytes)) as typeof body;
 	} catch {
-		return { kind: "error", status: 400, message: "That turn note could not be read." };
+		return { kind: "error", status: 400, message: "That dictated turn could not be read." };
 	}
-	const session =
-		typeof body.session === "string" && body.session.length > 0 && body.session.length <= 200 ? body.session : null;
-	const requestId =
-		typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 200
-			? body.requestId
+	const bounded = (value: unknown): string | null =>
+		typeof value === "string" && value.length > 0 && value.length <= 200 ? value : null;
+	const session = bounded(body.session);
+	const requestId = bounded(body.requestId);
+	const text =
+		typeof body.text === "string" && body.text.trim().length > 0 && body.text.length <= 100_000
+			? body.text.trim()
 			: null;
-	const conversation =
-		typeof body.conversation === "string" && body.conversation.length > 0 && body.conversation.length <= 200
-			? body.conversation
-			: undefined;
-	if (session === null || requestId === null) {
-		return { kind: "error", status: 400, message: "That turn note could not be read." };
+	const conversation = bounded(body.conversation) ?? undefined;
+	if (session === null || requestId === null || text === null) {
+		return { kind: "error", status: 400, message: "That dictated turn could not be read." };
 	}
 	try {
-		const placed = await serverHost.root(async (root) => {
+		await serverHost.root(async (root) => {
 			const control = await root.get(SessionControl, { session: session as SessionId });
-			const inConversation = conversation === undefined ? {} : { conversation: conversation as ConversationKey };
-			return deliverTurnNote({
-				working: async () => (await control.answer(inConversation, root)).state === "working",
-				place: async () => {
-					await control.send(
-						{
-							...inConversation,
-							text: HANDS_FREE_TURN_NOTE,
-							author: { kind: "plugin", plugin: handsFreePlugin.name, name: "Hands-free" },
-							entry: { kind: TurnNote.kind, data: { at: Date.now() } },
-							requestId,
-							whenBusy: "steer",
-						},
-						root,
-					);
+			await control.send(
+				{
+					...(conversation === undefined ? {} : { conversation: conversation as ConversationKey }),
+					text: `${text}\n\n${HANDS_FREE_TURN_NOTE}`,
+					author: { kind: "person", person: principal.person as PersonId, name: principal.name as string },
+					entry: { kind: DictatedTurn.kind, data: { text, at: Date.now() } },
+					requestId,
+					whenBusy: "followUp",
 				},
-			});
+				root,
+			);
 		}, BACKGROUND_CONTEXT);
-		return { kind: "json", value: { placed: placed === "placed" } };
+		return { kind: "json", value: { sent: true } };
 	} catch (error) {
-		return fail(
-			500,
-			"Hands-free could not tell the agent this turn is spoken.",
-			"hands-free: turn note failed",
-			error,
-		);
+		return fail(500, "Hands-free could not send that turn.", "hands-free: dictated turn failed", error);
 	}
 }
 
@@ -437,12 +427,12 @@ export default defineFacet((host) => {
 		self.contribute(Http, { csp: { "media-src": ["blob:"] } }),
 	);
 
-	contribute(host, handsFreePlugin.id("turn-note"), (self) => {
+	contribute(host, handsFreePlugin.id("dictate-turn"), (self) => {
 		const serverHost = self.registry(ServerRuntime).value.host;
 		self.contribute(Http, {
 			routes: {
-				[`POST ${handsFreePlugin.route("turn-note")}`]: {
-					handler: (request, ctx) => turnNote(request, serverHost, ctx),
+				[`POST ${handsFreePlugin.route("dictate-turn")}`]: {
+					handler: (request, ctx) => dictatedTurn(request, serverHost, ctx),
 				},
 			},
 		});

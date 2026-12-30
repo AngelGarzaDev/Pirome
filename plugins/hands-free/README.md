@@ -37,12 +37,12 @@ per-answer Listen buttons — is gone.
   the current stretch first). While a reply is being read aloud, captured
   audio is dropped — the turns take turns — and listening resumes when the
   reply ends. Each dictated turn that is sent also tells the agent hands-free
-  is on, in a short note of its own (drawn as a quiet line in the transcript
-  when the filter is off): the agent is asked to shape only its final reply
-  for the ear — concise, plain, no code blocks or long lists unless asked —
-  and to change nothing about how it works in between. The note is
-  best-effort: if the turn's run is already over when it arrives, it is
-  dropped rather than answered. Recording happens in your browser, and the capture asks the
+  is on: the turn goes to the agent with a short note appended to its text
+  (never shown in the transcript — the turn draws as your ordinary message,
+  words only), asking it to shape only its reply to that message for the
+  ear — concise, plain, no code blocks or long lists unless asked — and to
+  change nothing about how it works in between. If sending the turn that way
+  fails, its words wait in the composer for a manual send instead. Recording happens in your browser, and the capture asks the
   browser for its own audio cleaning first — echo cancellation (so replies
   playing aloud do not leak back into the mic), noise suppression (fans
   and room hum), and automatic gain (quiet or distant speech brought up to

@@ -2,12 +2,13 @@
 
 ### Added
 
-- Dictated turns now tell the agent hands-free is on: each auto-sent turn is followed by a short
-  plugin note (steered into the turn's run, drawn as a quiet "Hands-free" line in the transcript when
-  the filter is off) asking the agent to shape only its final reply for the ear — concise and plain,
-  no code blocks, tables or long lists unless asked — and to change nothing about how it works in
-  between. The note is best-effort: if the run is not seen working, it is dropped rather than placed
-  late. Turns typed while hands-free is on, and a manually stopped segment sent by hand, go without it.
+- Dictated turns now tell the agent hands-free is on: each auto-sent turn goes to the agent as the
+  person's own input with a short note appended to its text (drawn as the person's ordinary message;
+  the note itself is never shown) asking the agent to shape only its reply to that message for the
+  ear — concise and plain, no code blocks, tables or long lists unless asked — and to change nothing
+  about how it works in between. If that send fails, the words wait in the composer for a manual send.
+  Turns typed while hands-free is on, and a manually stopped segment sent by hand, go without the note.
+
 - Browser audio DSP on the mic: capture now asks the browser for echo cancellation, noise
   suppression, and automatic gain control (plus mono), so read-aloud playback does not leak into the
   mic, fans and room hum are removed, and quiet speech is leveled before it reaches the recorder and
@@ -22,6 +23,10 @@
 
 ### Fixed
 
+- Every turn produced two responses whose read-aloud clips played over each other: the hands-free
+  note, steered into the run as a separate plugin input, earned a second (empty) answer of its own,
+  and both answers were read aloud at once. The note now rides inside the dictated turn itself, so
+  there is one input and one answer per turn.
 - Hands-free turned itself off after the first message of a new session: the conversation-less
   composer counted as a session for navigation, so mounting for the conversation that first message
   created read as navigating away and cleared the mode. Only a mount for a different real conversation
