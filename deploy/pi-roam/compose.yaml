@@ -50,8 +50,10 @@ services:
       - "${PI_ROAM_HOST_DIR:?Set PI_ROAM_HOST_DIR to an absolute host folder for Pi Roam's files — see README.md}/pi-roam:/data"
     tmpfs:
       # Writable scratch for session tools; the root filesystem stays read-only.
-      # Bounded so a runaway session cannot fill memory with one huge temp file.
-      - /tmp:size=1g
+      # Bounded so a runaway session cannot fill memory with one huge temp file;
+      # 4g because session test runs (bundles, browser profiles) filled 1g —
+      # tmpfs only takes the memory it actually uses.
+      - /tmp:size=4g
     read_only: true
     user: "1000:1000"
     cap_drop:
