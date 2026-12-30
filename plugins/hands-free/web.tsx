@@ -184,6 +184,36 @@ type ReadAloudControl = { pause: () => void; resume: () => void; drop: () => voi
 let readAloudControl: ReadAloudControl | null = null;
 
 /**
+ * Set when a dictated turn is sent while the agent is still working on the previous reply (the
+ * person barged in during generation, before anything was playing to pause): the in-progress reply
+ * has been overtaken, so when it lands its foot stands down instead of reading aloud over the
+ * person's new turn. Consumed by the next foot that would play; stale after two minutes (a run
+ * that failed outright never produces the expected answer).
+ */
+let suppressNextReadAloudAt = 0;
+
+/** One voice at a time: feet arriving while another plays wait, in mount order, for their turn. */
+let playbackBusy = false;
+const playbackWaiters: Array<() => void> = [];
+
+/** Synchronous fast path: taken in the same tick playback starts, so its first fetch is too. */
+function tryAcquirePlayback(): boolean {
+	if (playbackBusy) return false;
+	playbackBusy = true;
+	return true;
+}
+
+function acquirePlayback(): Promise<void> {
+	return new Promise((resolve) => playbackWaiters.push(resolve));
+}
+
+function releasePlayback(): void {
+	const next = playbackWaiters.shift();
+	if (next) next();
+	else playbackBusy = false;
+}
+
+/**
  * Barge-in sustain: speech louder than the echo floor being measured during playback (see
  * DictateButton), held for this long, pauses the reply. Adaptive rather than a fixed loudness:
  * without echo cancellation the speakers' own voice sits in the floor, and only speech well above
@@ -388,6 +418,20 @@ function DictateButtonInner({
 		}
 	};
 
+	/**
+	 * A dictated turn just went out. If the agent is still working on the previous reply (its live
+	 * working line is on this conversation's transcript), the person barged in during generation:
+	 * that reply, when it lands, must stand down instead of reading over the new turn. A seeded
+	 * barge already paused/dropped it, so it needs no flag.
+	 */
+	const noteDictatedTurnSent = (seeded: boolean) => {
+		if (seeded || where.conversation === undefined) return;
+		const key = String(where.conversation).replace(/"/g, '\\"');
+		if (document.querySelector(`section[data-transcript="${key}"] [data-transcript-working]`) !== null) {
+			suppressNextReadAloudAt = Date.now();
+		}
+	};
+
 	const transcribeSegment = async (blob: Blob, sendTurn: boolean, seeded = false) => {
 		if (blob.size === 0) {
 			if (!cancelledRef.current) setError(t("noAudio"));
@@ -426,9 +470,13 @@ function DictateButtonInner({
 						// send did not land, the text waits in the composer for a manual send instead.
 						const sent = await sendDictatedTurn(text);
 						if (!sent && !cancelledRef.current) insert(text);
+						if (sent) noteDictatedTurnSent(seeded);
 					} else {
 						insert(text);
-						if (sendTurn) submitTurn();
+						if (sendTurn) {
+							submitTurn();
+							noteDictatedTurnSent(seeded);
+						}
 					}
 					// The barged speech became a turn (or waits in the composer as one): the held reply
 					// is abandoned, never resumed over it.
@@ -956,41 +1004,53 @@ export function AutoReadFoot(props: AnswerFootProps) {
 			urlsRef.current.push(url);
 			return url;
 		};
+		let acquired = tryAcquirePlayback();
 		try {
-			const startIndex = nextIndexRef.current;
-			let pending: Promise<string | null> | undefined =
-				startIndex >= chunks.length ? undefined : fetchClip(chunks[startIndex] as string);
-			pending?.catch(() => {});
-			for (let index = startIndex; index < chunks.length; index++) {
-				if (cancelledRef.current || generationRef.current !== generation) break;
-				const clip = pending;
-				const next = chunks[index + 1];
-				pending = next === undefined ? undefined : fetchClip(next);
-				// A prefetch never awaited (stopped, or an earlier clip failed) must not reject unhandled.
+			// One voice at a time: wait for any other foot's playback (or held pause, which released
+			// its turn) to finish before fetching or playing anything.
+			if (!acquired) {
+				await acquirePlayback();
+				acquired = true;
+			}
+			if (cancelledRef.current || generationRef.current !== generation) {
+				// Paused/dropped while waiting: nothing was fetched, nothing to play.
+			} else {
+				const startIndex = nextIndexRef.current;
+				let pending: Promise<string | null> | undefined =
+					startIndex >= chunks.length ? undefined : fetchClip(chunks[startIndex] as string);
 				pending?.catch(() => {});
-				const url = clip === undefined ? null : await clip;
-				if (url === null) break;
-				const audio = new Audio(url);
-				audioRef.current = audio;
-				await new Promise<void>((resolve, reject) => {
-					pendingRef.current = { resolve };
-					audio.onended = () => resolve();
-					audio.onerror = () => reject(new Error("audio"));
-					audio.play().catch(reject);
-				});
-				pendingRef.current = null;
-				// Only a clip heard to its end advances: one cut off by a barge pause replays on resume.
-				if (!cancelledRef.current && generationRef.current === generation) nextIndexRef.current = index + 1;
-				URL.revokeObjectURL(url);
-				const urlIndex = urlsRef.current.indexOf(url);
-				if (urlIndex >= 0) urlsRef.current.splice(urlIndex, 1);
-				if (cancelledRef.current || generationRef.current !== generation) break;
+				for (let index = startIndex; index < chunks.length; index++) {
+					if (cancelledRef.current || generationRef.current !== generation) break;
+					const clip = pending;
+					const next = chunks[index + 1];
+					pending = next === undefined ? undefined : fetchClip(next);
+					// A prefetch never awaited (stopped, or an earlier clip failed) must not reject unhandled.
+					pending?.catch(() => {});
+					const url = clip === undefined ? null : await clip;
+					if (url === null) break;
+					const audio = new Audio(url);
+					audioRef.current = audio;
+					await new Promise<void>((resolve, reject) => {
+						pendingRef.current = { resolve };
+						audio.onended = () => resolve();
+						audio.onerror = () => reject(new Error("audio"));
+						audio.play().catch(reject);
+					});
+					pendingRef.current = null;
+					// Only a clip heard to its end advances: one cut off by a barge pause replays on resume.
+					if (!cancelledRef.current && generationRef.current === generation) nextIndexRef.current = index + 1;
+					URL.revokeObjectURL(url);
+					const urlIndex = urlsRef.current.indexOf(url);
+					if (urlIndex >= 0) urlsRef.current.splice(urlIndex, 1);
+					if (cancelledRef.current || generationRef.current !== generation) break;
+				}
 			}
 		} catch {
 			if (!cancelledRef.current && generationRef.current === generation) {
 				setError(t("readAloudUnreachable"));
 			}
 		} finally {
+			if (acquired) releasePlayback();
 			readAloudCount = Math.max(0, readAloudCount - 1);
 			if (playStateRef.current === "playing") playStateRef.current = "done";
 			if (playStateRef.current === "done" && readAloudControl === control) readAloudControl = null;
@@ -1031,6 +1091,13 @@ export function AutoReadFoot(props: AnswerFootProps) {
 		startedRef.current = true;
 		if (!handsFree || !props.arrived || chunks.length === 0 || READ_ALOUD.has(props.answer.key)) return;
 		READ_ALOUD.add(props.answer.key);
+		// Overtaken: a dictated turn was sent while this reply was still being generated — the person
+		// already moved on, so this answer stands down (consuming the flag for the next reply).
+		if (suppressNextReadAloudAt !== 0) {
+			const fresh = Date.now() - suppressNextReadAloudAt < 120_000;
+			suppressNextReadAloudAt = 0;
+			if (fresh) return;
+		}
 		void playRef.current();
 	}, [handsFree, props.arrived, props.answer.key, chunks.length]);
 

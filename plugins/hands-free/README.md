@@ -19,7 +19,9 @@ per-answer Listen buttons — is gone.
     on so a glance shows the agent is working, and hides again once it settles,
     and except a card asking for your answer (a question, an approval): the
     run is parked on your tap, so hiding it would hide the point of being away;
-  - each finished answer is read aloud automatically, once.
+  - each finished answer is read aloud automatically, once — unless you already dictated over it
+    while it was still being generated, in which case it stands down silently; answers never play
+    over each other.
   Speak, and when you stop (a pause of about a second), your words are
   transcribed and sent as your turn automatically — no need to tap Stop.
   Keep speaking for the next stretch; it lands as its own segment. There is

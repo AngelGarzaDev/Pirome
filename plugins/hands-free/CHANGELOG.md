@@ -41,6 +41,10 @@
 
 ### Fixed
 
+- Barging in while the agent was still generating the previous reply let that reply start playing
+  anyway (and overlap the next one): the new turn queued behind the run, the overtaken answer then
+  read aloud over it. A dictated turn sent while the agent is working now suppresses that in-progress
+  reply when it lands, and read-aloud is serialized — one foot plays at a time, in arrival order.
 - Barging in returned a transcription error: the recovered segment was buffered only from when
   playback began, mid-recorder, so it reached the speech service without its container header and
   undecodable. The buffer now mirrors the segment from the recorder's first slice.

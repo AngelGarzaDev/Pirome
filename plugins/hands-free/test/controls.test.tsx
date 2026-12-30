@@ -983,14 +983,15 @@ async function bargeRig(echoCancellation: boolean, transcribeText = "next turn")
 	const transcribedBodies: string[] = [];
 	let speakCalls = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let resolveSpeak: (() => void) | null = null;
 	Object.assign(globalThis, {
 		fetch: async (url: unknown, init?: { body?: unknown }) => {
 			if (String(url).includes("speak")) {
 				speakCalls += 1;
 				return await new Promise((resolve) => {
-					timer = setTimeout(() => {
-						resolve({ ok: true, status: 200, blob: async () => new Blob(["audio"]) });
-					}, 1200);
+					const done = () => resolve({ ok: true, status: 200, blob: async () => new Blob(["audio"]) });
+					resolveSpeak = done;
+					timer = setTimeout(done, 1200);
 				});
 			}
 			if (String(url).includes("dictate-turn")) {
@@ -1005,6 +1006,9 @@ async function bargeRig(echoCancellation: boolean, transcribeText = "next turn")
 	const restore = () => {
 		FakeAnalyser.level = 0;
 		if (timer !== undefined) clearTimeout(timer);
+		// Resolve (never abandon) the in-flight speak fetch: a forever-pending play attempt would
+		// leave the module read-aloud count stuck for the next test in this file.
+		resolveSpeak?.();
 		Object.assign(globalThis, { fetch: realFetch });
 		Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
 		URL.createObjectURL = realCreate;
@@ -1022,6 +1026,7 @@ async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: s
 				<HandsFreeControls {...controls(inserted)} />
 			</Composer.Root>
 			<AutoReadFoot
+				key={answerKey}
 				{...footProps()}
 				arrived
 				answer={{ key: answerKey, markdown: "Hello there, this is a reply that keeps playing." }}
@@ -1123,5 +1128,85 @@ it("barge-in stays off when echo cancellation did not apply (speech over a reply
 		assert.deepEqual(p.errors, []);
 	} finally {
 		restore();
+	}
+});
+
+it("dictating while the agent is still working suppresses the in-progress reply when it lands", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(true);
+	installFakeMic();
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	const realFetch = globalThis.fetch;
+	const realAudio = globalThis.Audio;
+	const realCreate = URL.createObjectURL;
+	const realRevoke = URL.revokeObjectURL;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: FakeAudio });
+	URL.createObjectURL = () => "blob:fake";
+	URL.revokeObjectURL = () => {};
+	let speakCalls = 0;
+	const dictated: string[] = [];
+	Object.assign(globalThis, {
+		fetch: async (url: unknown, init?: { body?: unknown }) => {
+			if (String(url).includes("speak")) {
+				speakCalls += 1;
+				return { ok: true, status: 200, blob: async () => new Blob(["audio"]) };
+			}
+			if (String(url).includes("dictate-turn")) {
+				const body = JSON.parse(String(init?.body ?? "{}")) as { text?: unknown };
+				dictated.push(typeof body.text === "string" ? body.text : "");
+				return { ok: true, status: 200, json: async () => ({ sent: true }) };
+			}
+			return { ok: true, status: 200, json: async () => ({ text: "second turn" }) };
+		},
+	});
+	// The agent is still working on the previous reply: its live working line is on the transcript.
+	const section = document.createElement("section");
+	section.setAttribute("data-transcript", "1");
+	section.innerHTML = '<div data-row-key="live"><span data-transcript-working="">Working…</span></div>';
+	document.body.appendChild(section);
+	try {
+		p.render(
+			<>
+				<Composer.Root onSubmit={() => {}} toText={() => ""}>
+					<HandsFreeControls {...controls(inserted)} />
+				</Composer.Root>
+			</>,
+		);
+		installFakeMic();
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Dictate" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		FakeAnalyser.level = 0;
+		const deadline = Date.now() + 8000;
+		while (dictated.length < 1 && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.deepEqual(dictated, ["second turn"]);
+		// The in-progress reply lands next: overtaken, it must not speak.
+		await renderBargeFoot(p, inserted, "overtaken-answer");
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		assert.equal(speakCalls, 0, "the overtaken reply stood down");
+		// The reply to the new turn speaks normally (the suppression was consumed by the first).
+		await renderBargeFoot(p, inserted, "next-answer");
+		const deadline2 = Date.now() + 5000;
+		while (speakCalls < 1 && Date.now() < deadline2) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.ok(speakCalls >= 1, "the next reply speaks");
+		assert.deepEqual(p.errors, []);
+	} finally {
+		FakeAnalyser.level = 0;
+		section.remove();
+		Object.assign(globalThis, { fetch: realFetch });
+		Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
+		URL.createObjectURL = realCreate;
+		URL.revokeObjectURL = realRevoke;
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
 	}
 });
