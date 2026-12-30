@@ -1036,6 +1036,7 @@ it("barge-in: speech over a loading/playing reply is kept, transcribed and sent 
 		// the barge buffer must still begin at this recorder's first slice (its header), not at
 		// whenever playback happened to begin.
 		p.render(
+			// biome-ignore lint/complexity/noUselessFragments: the stand-in render tree differs without the fragment root (dropping it breaks this test)
 			<>
 				<Composer.Root onSubmit={() => {}} toText={() => ""}>
 					<HandsFreeControls {...controls(inserted)} />

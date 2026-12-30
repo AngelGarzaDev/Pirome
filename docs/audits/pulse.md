@@ -100,7 +100,18 @@ All of these were flagged in the first pass and implemented in
   region in the hold), independent of toasts.
 - `useRoute` from `/v1/web/kit`: still upstream (no author-index equivalent
   in 1.11.0); unchanged.
-- `angel.pulse` → `pirome.pulse` rename: settled, unchanged.
+- `angel.pulse` → `pirome.pulse` rename: settled in the first pass; the follow-up migration (below) now
+  carries stored prefs across.
+
+## Rename migration (follow-up)
+
+The preferences store never deletes an unregistered key's row, so `angel.pulse.*` values survive the
+rename unreadable. The legacy preferences are declared again (plain declaration data, no second maker —
+the checker reads the plugin's name from its one `plugin(…)` call), and `LegacyMigration` in web.tsx
+copies each into its replacement once per person where the replacement still stands at its default and
+the legacy value was chosen (`legacyCopy`), then sets the internal `MigratedPref` flag. A choice made
+under the new name (off its default) always stands. The legacy declarations can be removed once every
+person has the flag.
 
 ## Done when
 

@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Fixed
+
+- Preferences chosen under the old `angel.pulse` name are no longer lost to the rename: their stored rows
+  were never deleted, and a one-time migration now copies each into its `pirome.pulse` replacement where
+  the replacement still stands at its default (a choice made since the rename always stands). After
+  migrating, the legacy declarations can be removed.
+
 ### Changed
 
 - Browser notifications now honor the per-kind preferences: with "Sessions blocked on you" (or "Sessions
@@ -31,7 +38,8 @@
 
 ### Changed
 
-- Renamed `angel.pulse` → `pirome.pulse`. Preferences start at their defaults under the new keys.
+- Renamed `angel.pulse` → `pirome.pulse`. Preferences chosen under the old name migrate once (see Fixed
+  above); until then they start at their defaults under the new keys.
 
 ## [0.1.0]
 
