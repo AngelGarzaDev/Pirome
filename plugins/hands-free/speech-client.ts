@@ -183,9 +183,11 @@ export function speechErrorText(what: "Transcription" | "Read-aloud", status: nu
 export const HANDS_FREE_TURN_NOTE =
 	"Hands-free voice mode is on for this turn: the person dictates and listens instead of typing and " +
 	"reading. Shape only your reply to this message for the ear — concise, plain sentences, no code " +
-	"blocks, tables or long lists unless asked; point to files or links instead of pasting them. Change " +
-	"nothing else about how you work: investigation, tool use, intermediate updates and verification " +
-	"stay exactly as usual.";
+	"blocks, tables or long lists unless asked; point to files or links instead of pasting them. If the " +
+	"dictated text looks garbled by speech recognition and you cannot confidently tell what was meant, " +
+	"ask them to repeat it — something like “Sorry, I didn't quite catch that” — rather than guessing. " +
+	"Change nothing else about how you " +
+	"work: investigation, tool use, intermediate updates and verification stay exactly as usual.";
 
 /** A fresh id for one turn note, so a retried placement is taken once and two turns never share one. */
 export function newNoteRequestId(): string {
