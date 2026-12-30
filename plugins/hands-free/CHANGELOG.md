@@ -23,6 +23,10 @@
 
 ### Fixed
 
+- Hands-free stayed on when navigating to another session: it was scoped by conversation, but every
+  session's main conversation carries the same key, so a session switch never read as a navigation.
+  It is now scoped by session — clicking to another session (or a fresh page load straight into one)
+  turns hands-free off and forgets it, via the owning-session tag stored beside the mode.
 - Every turn produced two responses whose read-aloud clips played over each other: the hands-free
   note, steered into the run as a separate plugin input, earned a second (empty) answer of its own,
   and both answers were read aloud at once. The note now rides inside the dictated turn itself, so
