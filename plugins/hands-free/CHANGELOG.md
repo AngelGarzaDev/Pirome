@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+
+- Turn-based dictation: while hands-free is on, the mic listens continuously and a loudness detector
+  ends each utterance at the pause in speech, so segments transcribe and land at the cursor with no
+  Stop tap (Stop now ends listening manually, transcribing the current stretch first). Capture is
+  dropped while a reply is being read aloud, so turns take turns; listening resumes when it ends. In a
+  browser with no `AudioContext` there is no detector and Stop ends segments as before.
+
 ### Fixed
 
 - Switching sessions (or reloading the tab) left hands-free showing on while nothing listened: the

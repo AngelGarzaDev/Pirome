@@ -10,6 +10,7 @@ import {
 	resolveSecretRef,
 	speechErrorText,
 	upstreamErrorText,
+	VadSegmenter,
 } from "../speech-client.ts";
 
 describe("settings validation", () => {
@@ -194,6 +195,63 @@ describe("speech error text for the page", () => {
 		assert.equal(speechErrorText("Transcription", 502, ""), "Transcription failed — please try again.");
 		assert.equal(speechErrorText("Transcription", 400, ""), "No usable audio was recorded — please try again.");
 		assert.equal(speechErrorText("Read-aloud", 404, ""), "Read-aloud failed (status 404) — please try again.");
+	});
+});
+
+describe("utterance detector", () => {
+	const SILENCE = 0;
+	const VOICE = 0.3;
+	const FRAME = 100;
+
+	function feed(vad: VadSegmenter, level: number, frames: number): string[] {
+		const events: string[] = [];
+		for (let i = 0; i < frames; i++) events.push(vad.feed(level, FRAME));
+		return events;
+	}
+
+	it("ends an utterance after speech and a pause, not before", () => {
+		const vad = new VadSegmenter();
+		assert.deepEqual(feed(vad, SILENCE, 5), ["none", "none", "none", "none", "none"]);
+		assert.equal(vad.speaking, false);
+		assert.equal(feed(vad, VOICE, 1)[0], "started");
+		assert.equal(vad.speaking, true);
+		assert.deepEqual(feed(vad, VOICE, 9), Array(9).fill("none"));
+		// 700ms of pause is still inside the utterance; 800ms ends it.
+		assert.deepEqual(feed(vad, SILENCE, 7), Array(7).fill("none"));
+		assert.equal(vad.feed(SILENCE, FRAME), "ended");
+		assert.equal(vad.speaking, false);
+	});
+
+	it("discards a blip too short to be speech", () => {
+		const vad = new VadSegmenter();
+		feed(vad, VOICE, 3); // 300ms < 500ms minimum
+		const events = feed(vad, SILENCE, 8);
+		assert.equal(events.at(-1), "discarded");
+		assert.ok(!events.includes("ended"));
+		assert.equal(vad.speaking, false);
+	});
+
+	it("ignores a pause shorter than the hangover mid-utterance", () => {
+		const vad = new VadSegmenter();
+		feed(vad, VOICE, 10);
+		feed(vad, SILENCE, 3);
+		assert.equal(vad.speaking, true);
+		feed(vad, VOICE, 5);
+		const events = feed(vad, SILENCE, 8);
+		assert.equal(events.at(-1), "ended");
+	});
+
+	it("caps a segment however long the speaking goes", () => {
+		const vad = new VadSegmenter({ maxSegmentMs: 2000 });
+		feed(vad, VOICE, 19);
+		assert.equal(vad.feed(VOICE, FRAME), "ended");
+		assert.equal(vad.speaking, false);
+	});
+
+	it("treats the threshold itself as silence", () => {
+		const vad = new VadSegmenter();
+		assert.equal(vad.feed(0.02, FRAME), "none");
+		assert.equal(vad.speaking, false);
 	});
 });
 
