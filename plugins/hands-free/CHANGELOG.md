@@ -2,6 +2,10 @@
 
 ### Fixed
 
+- Switching sessions (or reloading the tab) left hands-free showing on while nothing listened: the
+  composer remounts per conversation and a fresh mount sat idle. Listening now resumes on remount in a
+  tab where hands-free was tapped on (one mic per page; a second pane says so instead of opening
+  another). A fresh tab still waits for a tap on Dictate.
 - Dictation and read-aloud never reached the speech routes: the page fetched them with a plain `fetch`,
   which carries no sign-in, so Roam answered 401 at admission before any route ran. The page now sends its
   sign-in token as a bearer token on both fetches (as the sign-in plugin's own sign-out does).

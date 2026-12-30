@@ -89,6 +89,37 @@ function useHandsFree(): readonly [boolean, (on: boolean) => void] {
 	return [on, set] as const;
 }
 
+/**
+ * Whether listening should resume when a composer mounts with hands-free already on: set when hands-free
+ * is tapped on in this tab, cleared when tapped off, kept in tab storage so reloading the tab resumes too
+ * (a fresh tab has none and mounts idle — the mic is never opened on a page load nobody asked for in it).
+ * The composer remounts on every session switch (keyed by conversation), so without this the mode would
+ * show on in the next session while nothing listens.
+ */
+const RESUME_KEY = "pirome.hands-free:resume-listening";
+let resumeFallback = false;
+
+function readResume(): boolean {
+	try {
+		return sessionStorage.getItem(RESUME_KEY) === "on";
+	} catch {
+		return resumeFallback;
+	}
+}
+
+function writeResume(on: boolean): void {
+	resumeFallback = on;
+	try {
+		if (on) sessionStorage.setItem(RESUME_KEY, "on");
+		else sessionStorage.removeItem(RESUME_KEY);
+	} catch {
+		// Tab storage blocked: the in-memory flag still covers session switches in this page.
+	}
+}
+
+/** The one DictateButton in this page currently holding the mic, if any: a second pane resuming must not open a second. */
+let micOwner: object | null = null;
+
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
 
@@ -100,9 +131,10 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 	const { where } = props;
 	const [on, setOn] = useHandsFree();
 	// Listening starts on the tap that turns hands-free on, in this composer instance only: a tap in
-	// one pane never opens the mic in another, and a page loading with hands-free remembered on does
-	// not start listening until the person taps.
-	const [listenOnActivate, setListenOnActivate] = useState(false);
+	// one pane never opens the mic in another already-mounted pane. A composer mounting later (a
+	// session switch remounts it, a tab reload remounts it) with resume on — hands-free was tapped on
+	// in this tab — begins listening again instead of sitting idle under an "on" button.
+	const [listenOnActivate, setListenOnActivate] = useState<boolean>(() => readResume());
 	const conversation = where.conversation === undefined ? null : String(where.conversation);
 	useEffect(() => {
 		if (conversation === null) return;
@@ -141,7 +173,8 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 				onClick={() => {
 					const next = !on;
 					// The tap that turns hands-free on also begins listening; a tap off stops it
-					// (Dictate unmounts, cancelling any recording in progress).
+					// (Dictate unmounts, cancelling any recording in progress) and clears resume.
+					writeResume(next);
 					setListenOnActivate(next);
 					setOn(next);
 				}}
@@ -160,6 +193,11 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 	const chunksRef = useRef<Blob[]>([]);
 	const cancelledRef = useRef(false);
 	const startGenerationRef = useRef(0);
+	const micTokenRef = useRef<object>({});
+
+	const releaseMic = useCallback(() => {
+		if (micOwner === micTokenRef.current) micOwner = null;
+	}, []);
 
 	const stopStream = () => {
 		streamRef.current?.getTracks().forEach((track) => {
@@ -170,6 +208,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 
 	const finish = async () => {
 		const recorder = recorderRef.current;
+		releaseMic();
 		stopStream();
 		if (!recorder) {
 			if (!cancelledRef.current) setState("idle");
@@ -223,11 +262,23 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			setError("Microphone needs a secure page (localhost or https) in a browser that allows the mic.");
 			return;
 		}
+		// One mic in the page: a resumed pane arriving while another already listens says so instead of
+		// opening a second stream. Claimed here, given back by whichever exit does not reach recording.
+		if (micOwner !== null && micOwner !== micTokenRef.current) {
+			setError("Hands-free is already listening in another pane.");
+			setState("idle");
+			return;
+		}
+		micOwner = micTokenRef.current;
+		const releaseIfMine = () => {
+			if (micOwner === micTokenRef.current && startGenerationRef.current === generation) micOwner = null;
+		};
 		setState("starting");
 		let stream: MediaStream;
 		try {
 			stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 		} catch {
+			releaseIfMine();
 			setError("Microphone access was refused.");
 			setState("idle");
 			return;
@@ -240,6 +291,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			return;
 		}
 		if (cancelledRef.current) {
+			releaseIfMine();
 			stream.getTracks().forEach((track) => {
 				track.stop();
 			});
@@ -247,6 +299,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			return;
 		}
 		if (typeof MediaRecorder === "undefined") {
+			releaseIfMine();
 			stream.getTracks().forEach((track) => {
 				track.stop();
 			});
@@ -263,6 +316,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			if (event.data.size > 0) chunksRef.current.push(event.data);
 		};
 		recorder.onerror = () => {
+			releaseMic();
 			recorderRef.current = null;
 			chunksRef.current = [];
 			stopStream();
@@ -278,9 +332,9 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 		setState("recording");
 	};
 
-	// The tap that turned hands-free on begins listening here, on mount: Dictate mounts only while
-	// on, and autoStart is true only when that mount came from the toggle tap in this composer (a
-	// page loading with hands-free remembered on mounts it idle, until Dictate is tapped).
+	// Listening begins here, on mount, when autoStart: the tap that turned hands-free on in this
+	// composer, or a mount resuming it in this tab after a session switch or reload. A fresh tab
+	// loading with hands-free remembered on mounts idle, until Dictate is tapped.
 	const startRef = useRef(start);
 	startRef.current = start;
 	useEffect(() => {
@@ -290,6 +344,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 
 	useEffect(() => {
 		return () => {
+			releaseMic();
 			cancelledRef.current = true;
 			const recorder = recorderRef.current;
 			if (recorder && recorder.state !== "inactive") {
@@ -305,7 +360,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			});
 			streamRef.current = null;
 		};
-	}, []);
+	}, [releaseMic]);
 
 	const label =
 		state === "recording"

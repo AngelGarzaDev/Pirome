@@ -21,8 +21,9 @@ per-answer Listen buttons — is gone.
   automatic read-aloud while hands-free is on is the only way replies are
   spoken. Tap hands-free off and the full transcript comes back, listening
   stops, and any reply being read aloud stops. The choice is remembered in
-  this browser, for every chat — but remembering it does not start the
-  microphone on its own; the tap does.
+  this browser, for every chat. Switching chats keeps listening (the new
+  session's composer resumes the mic in the same tab, and reloading the tab
+  does too); only a fresh tab waits for a tap on Dictate before it listens.
 - **Dictate** — while hands-free is on, a Dictate button sits beside the
   toggle: it reads **Stop** while a clip is recording. The first clip starts
   on the hands-free tap itself; tap Dictate again for each later one, and
