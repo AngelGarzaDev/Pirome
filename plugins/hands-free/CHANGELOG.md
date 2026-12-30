@@ -6,7 +6,9 @@
   person's own input with a short note appended to its text (drawn as the person's ordinary message;
   the note itself is never shown) asking the agent to shape only its reply to that message for the
   ear — concise and plain, no code blocks, tables or long lists unless asked — and to change nothing
-  about how it works in between. If that send fails, the words wait in the composer for a manual send.
+  about how it works in between, and to ask the person to repeat themselves when speech-recognition
+  garbling makes a turn too hard to interpret confidently. If that send fails, the words wait in the
+  composer for a manual send.
   Turns typed while hands-free is on, and a manually stopped segment sent by hand, go without the note.
 
 - Browser audio DSP on the mic: capture now asks the browser for echo cancellation, noise

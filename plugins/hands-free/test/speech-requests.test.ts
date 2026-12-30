@@ -291,6 +291,10 @@ describe("hands-free turn note", () => {
 	it("scopes itself to the reply and leaves how the agent works alone", () => {
 		assert.match(HANDS_FREE_TURN_NOTE, /Hands-free voice mode is on for this turn/);
 		assert.match(HANDS_FREE_TURN_NOTE, /Shape only your reply to this message/);
+		assert.match(HANDS_FREE_TURN_NOTE, /garbled by speech recognition/);
+		assert.match(HANDS_FREE_TURN_NOTE, /ask them to repeat it/);
+		assert.match(HANDS_FREE_TURN_NOTE, /Sorry, I didn't quite catch that/);
+		assert.match(HANDS_FREE_TURN_NOTE, /rather than guessing/);
 		assert.match(HANDS_FREE_TURN_NOTE, /Change nothing else about how you work/);
 		assert.match(
 			HANDS_FREE_TURN_NOTE,
