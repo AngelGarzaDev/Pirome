@@ -60,10 +60,18 @@ function installFakeMic(): void {
 	});
 }
 
-async function startPage(rememberedOn: boolean): Promise<PageStandIns> {
+async function startPage(rememberedOn: boolean, storage: Record<string, string> = {}): Promise<PageStandIns> {
 	micCalls = 0;
 	micConstraints = [];
-	page = await pageStandIns(rememberedOn ? { storage: { "pirome.hands-free:on": "on" } } : {}, context);
+	page = await pageStandIns(
+		{
+			storage: {
+				...(rememberedOn ? { "pirome.hands-free:on": "on" } : {}),
+				...storage,
+			},
+		},
+		context,
+	);
 	// After the stand-ins stand up: they install the page globals (navigator among them), so the fake
 	// mic must land on the navigator the components will see.
 	installFakeMic();
@@ -75,11 +83,15 @@ afterEach(async () => {
 	page = null;
 });
 
-function controls(inserted: string[], conversation: string | undefined = "1"): ComposerButtonProps {
+function controls(
+	inserted: string[],
+	conversation: string | undefined = "1",
+	session: string | undefined = "s1",
+): ComposerButtonProps {
 	return {
 		where: {
 			workspace: ids.workspace("pi"),
-			session: ids.session("s1"),
+			...(session === undefined ? {} : { session: ids.session(session) }),
 			...(conversation === undefined ? {} : { conversation: ids.conversation(conversation) }),
 		},
 		insert: (value) => {
@@ -203,9 +215,9 @@ it("resumes listening when the same session remounts the composer", async () => 
 it("keeps hands-free when the first message creates the conversation", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	// The composer before a session exists has no conversation: turning hands-free on there, then the
-	// first message creating the conversation and mounting its composer, is not a navigation.
-	p.render(<HandsFreeControls key="new" {...controls(inserted, undefined)} />);
+	// The composer before a session exists has no session (or conversation): turning hands-free on
+	// there, then the first message creating the session and mounting its composer, is not a navigation.
+	p.render(<HandsFreeControls key="new" {...controls(inserted, undefined, undefined)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
@@ -228,9 +240,10 @@ it("turns hands-free off when navigating to another session, and forgets it", as
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
 	await p.screen.findByRole("button", { name: "Stop" });
-	// The real session view keys its composer by conversation, so a switch remounts it for the new
-	// conversation: hands-free turns off there, Dictate gone.
-	p.render(<HandsFreeControls key="b" {...controls(inserted, "2")} />);
+	// A switch remounts the composer for the other session. Its main conversation carries the SAME key
+	// as this session's ("1" — keys are per-session), so only the session id can tell the switch:
+	// hands-free turns off there, Dictate gone.
+	p.render(<HandsFreeControls key="b" {...controls(inserted, "1", "s2")} />);
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
 	assert.equal(p.screen.queryByRole("button", { name: "Stop" }), null);
@@ -268,6 +281,18 @@ it("does not open a second mic when another pane remounts while one listens", as
 	assert.match(alert.textContent ?? "", /already listening in another pane/);
 	assert.equal(micCalls, calls);
 	assert.equal(p.screen.getAllByRole("button", { name: "Stop" }).length, 1);
+	assert.deepEqual(p.errors, []);
+});
+
+it("loading into a different session than the owner starts with hands-free off", async () => {
+	const inserted: string[] = [];
+	// Hands-free was turned on in another session (its tag survived in this browser) and this page
+	// loads straight into this session: off from the first render's settling, Dictate never appears.
+	const p = await startPage(true, { "pirome.hands-free:session": "other-session" });
+	p.render(<HandsFreeControls {...controls(inserted)} />);
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
+	assert.equal(micCalls, 0);
 	assert.deepEqual(p.errors, []);
 });
 

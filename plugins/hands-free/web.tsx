@@ -129,11 +129,34 @@ function writeResume(on: boolean): void {
 let micOwner: object | null = null;
 
 /**
- * The real conversation whose composer last mounted with hands-free controls, this page's life: mounting
- * for a different real one is a navigation, and hands-free belongs to the session it was turned on in.
- * (The conversation-less composer before a session exists neither counts nor clears.)
+ * Hands-free's owning session, tagged in storage beside the mode: the session it was turned on in
+ * (adopted when its first message creates it). A composer mounting for any other session — by
+ * clicking to it in this page, or by a fresh page load straight into it — turns hands-free off and
+ * forgets it. Scoped by session, never by conversation: every session's main conversation carries
+ * the same key, so conversation-keyed scoping saw no navigation at all. The in-page record below
+ * covers storage being blocked, where the tag cannot be read.
  */
-let lastConversationKey: string | null = null;
+const OWNER_KEY = "pirome.hands-free:session";
+
+function readOwner(): string | null {
+	try {
+		return window.localStorage.getItem(OWNER_KEY);
+	} catch {
+		return null;
+	}
+}
+
+function writeOwner(session: string | null): void {
+	try {
+		if (session) window.localStorage.setItem(OWNER_KEY, session);
+		else window.localStorage.removeItem(OWNER_KEY);
+	} catch {
+		// Storage blocked: the in-page session record below still scopes this page.
+	}
+}
+
+/** The session whose composer last mounted with hands-free controls, this page's life. */
+let lastSessionKey: string | null = null;
 
 /** Answers already read aloud hands-free in this page's life (never twice). */
 const READ_ALOUD = new Set<string>();
@@ -159,18 +182,26 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 	// this tab — begins listening again instead of sitting idle under an "on" button.
 	const [listenOnActivate, setListenOnActivate] = useState<boolean>(() => readResume());
 	const conversation = where.conversation === undefined ? null : String(where.conversation);
-	const conversationKey = conversation ?? "";
-	// Only a mount for a different real conversation is a navigation: the composer before a session
-	// exists has no conversation yet, and mounting for the conversation its first message creates is
-	// that same session being born, not a navigation away from it.
+	const sessionKey = where.session === undefined ? "" : String(where.session);
+	// Hands-free belongs to the session it was turned on in: mounting for a different session — by
+	// clicking to it, or a fresh load straight into it (the stored owner tag names the other
+	// session) — turns it off and forgets it. The composer before a session exists (start screen)
+	// has no session yet: it neither counts nor clears, and mounting for the session its first
+	// message creates is that same session being born, not a navigation away from it (adopted as
+	// the owner then). Clicking away is leaving hands-free, by definition.
 	useEffect(() => {
-		if (conversationKey === "") return;
-		if (lastConversationKey !== null && lastConversationKey !== conversationKey) {
+		if (sessionKey === "") return;
+		const clear = () => {
 			writeResume(false);
+			writeOwner(null);
 			setOn(false);
-		}
-		lastConversationKey = conversationKey;
-	}, [conversationKey, setOn]);
+		};
+		const owner = readOwner();
+		if (on && owner !== null && owner !== sessionKey) clear();
+		else if (lastSessionKey !== null && lastSessionKey !== sessionKey) clear();
+		else if (on && owner === null) writeOwner(sessionKey);
+		lastSessionKey = sessionKey;
+	}, [sessionKey, on, setOn]);
 	useEffect(() => {
 		if (conversation === null) return;
 		applyHandsFreeTo(document, conversation, on);
@@ -208,8 +239,11 @@ export function HandsFreeControls(props: ComposerButtonProps) {
 				onClick={() => {
 					const next = !on;
 					// The tap that turns hands-free on also begins listening; a tap off stops it
-					// (Dictate unmounts, cancelling any recording in progress) and clears resume.
+					// (Dictate unmounts, cancelling any recording in progress) and clears resume. Turning
+					// on tags the owning session (none yet on the start screen: adopted when its first
+					// message creates the session); turning off forgets the tag with the mode.
 					writeResume(next);
+					writeOwner(next && sessionKey !== "" ? sessionKey : null);
 					setListenOnActivate(next);
 					setOn(next);
 				}}
