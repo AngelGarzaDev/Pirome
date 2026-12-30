@@ -41,6 +41,11 @@
 
 ### Fixed
 
+- Long replies sat silent for ~10 s before their first audio: read-aloud chunks were synthesized
+  whole at up to 800 characters, and synthesis runs about 13 ms per character, so the first chunk
+  alone took ten seconds (short replies felt instant, which read as inconsistency). Chunks are now
+  at most 300 characters (~3 s to first audio) and the playback loop keeps two chunks synthesizing
+  ahead instead of one, so a single slow chunk no longer stalls the voice.
 - Barging in while the agent was still generating the previous reply let that reply start playing
   anyway (and overlap the next one): the new turn queued behind the run, the overtaken answer then
   read aloud over it. A dictated turn sent while the agent is working now suppresses that in-progress

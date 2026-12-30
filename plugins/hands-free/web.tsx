@@ -1016,16 +1016,28 @@ export function AutoReadFoot(props: AnswerFootProps) {
 				// Paused/dropped while waiting: nothing was fetched, nothing to play.
 			} else {
 				const startIndex = nextIndexRef.current;
-				let pending: Promise<string | null> | undefined =
-					startIndex >= chunks.length ? undefined : fetchClip(chunks[startIndex] as string);
-				pending?.catch(() => {});
+				// Two-deep prefetch: synthesis runs several times faster than playback, but a single
+				// slow chunk (model hiccup, degenerate text) must not stall the voice — keep the next
+				// two clips in flight so one slow synthesis only eats slack, never audibly.
+				const inFlight = new Map<number, Promise<string | null>>();
+				const queued = (index: number): Promise<string | null> | undefined => {
+					const text = chunks[index];
+					if (text === undefined) return undefined;
+					let pending = inFlight.get(index);
+					if (!pending) {
+						pending = fetchClip(text);
+						// A prefetch never awaited (stopped, or an earlier clip failed) must not reject unhandled.
+						pending.catch(() => {});
+						inFlight.set(index, pending);
+					}
+					return pending;
+				};
+				queued(startIndex);
+				queued(startIndex + 1);
 				for (let index = startIndex; index < chunks.length; index++) {
 					if (cancelledRef.current || generationRef.current !== generation) break;
-					const clip = pending;
-					const next = chunks[index + 1];
-					pending = next === undefined ? undefined : fetchClip(next);
-					// A prefetch never awaited (stopped, or an earlier clip failed) must not reject unhandled.
-					pending?.catch(() => {});
+					queued(index + 2);
+					const clip = queued(index);
 					const url = clip === undefined ? null : await clip;
 					if (url === null) break;
 					const audio = new Audio(url);
