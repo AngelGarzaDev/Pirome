@@ -14,7 +14,9 @@ per-answer Listen buttons — is gone.
   it on and, in that same tap, the microphone begins listening:
   - the transcript hides everything but the conversation (your messages and
     the answers); thinking, tool work, and markers disappear until you tap
-    it off;
+    it off — except the live working line at the bottom ("Working…" with its
+    comet, and the going run's current step), which stays while the run goes
+    on so a glance shows the agent is working, and hides again once it settles;
   - each finished answer is read aloud automatically, once.
   Speak, and when you stop (a pause of about a second), your words are
   transcribed and sent as your turn automatically — no need to tap Stop.
