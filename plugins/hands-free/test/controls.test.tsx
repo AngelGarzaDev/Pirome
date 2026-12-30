@@ -624,6 +624,48 @@ class FakeAudio {
 	pause(): void {}
 }
 
+/** An `Audio` that stays playing until released, so a reply is genuinely in flight. */
+class SlowAudio {
+	static instances: SlowAudio[] = [];
+	onended: (() => void) | null = null;
+	onerror: ((event: unknown) => void) | null = null;
+	paused = false;
+	playing = false;
+	constructor() {
+		SlowAudio.instances.push(this);
+	}
+	play(): Promise<void> {
+		this.playing = true;
+		audioEvents.push("play");
+		return Promise.resolve();
+	}
+	pause(): void {
+		this.paused = true;
+	}
+	release(): void {
+		this.onended?.();
+	}
+}
+
+/** A mic whose track reports the echo cancellation it was asked for (barge-in's precondition). */
+function installBargeMic(echoCancellation: boolean): void {
+	const stream = {
+		getTracks: () => [{ stop: () => {} }],
+		getAudioTracks: () => [{ stop: () => {}, getSettings: () => ({ echoCancellation }) }],
+	} as unknown as MediaStream;
+	Object.assign(globalThis, { MediaRecorder: FakeRecorder });
+	Object.defineProperty(globalThis.navigator, "mediaDevices", {
+		configurable: true,
+		value: {
+			getUserMedia: async (constraints: MediaStreamConstraints) => {
+				micCalls += 1;
+				micConstraints.push(constraints);
+				return stream;
+			},
+		},
+	});
+}
+
 function stubSpeak(): { calls: () => number; restore: () => void } {
 	audioEvents = [];
 	let calls = 0;
@@ -915,5 +957,141 @@ it("clears a dictation failure alert when a later segment transcribes", async ()
 		Object.assign(globalThis, { fetch: realFetch });
 		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
 		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	}
+});
+
+/** Counts abort() calls: the mount replay's cleanup aborts at mount; barge-in's stop must abort again
+ * after the level rises. (Stand-ins replay mounts and cancel mount-effect playback, so the abort
+ * call — not audio output — is the observable.) */
+class CountingAbortController extends AbortController {
+	static aborts = 0;
+	override abort(): void {
+		CountingAbortController.aborts += 1;
+		super.abort();
+	}
+}
+
+/** Barge-in rig: hands-free listening with a controllable analyser level, and a speak route whose
+ * fetch stays in flight (ignoring its signal) so the play attempt — and its registered interrupt —
+ * stay alive through the level rise. */
+async function bargeRig(echoCancellation: boolean) {
+	const inserted: string[] = [];
+	const p = await startPage(true);
+	installBargeMic(echoCancellation);
+	const prevRecorder = globalThis.MediaRecorder;
+	const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+	const realFetch = globalThis.fetch;
+	const realAudio = globalThis.Audio;
+	const realAbort = globalThis.AbortController;
+	const realCreate = URL.createObjectURL;
+	const realRevoke = URL.revokeObjectURL;
+	SlowAudio.instances = [];
+	CountingAbortController.aborts = 0;
+	Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+	Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: SlowAudio });
+	Object.defineProperty(globalThis, "AbortController", {
+		configurable: true,
+		writable: true,
+		value: CountingAbortController,
+	});
+	URL.createObjectURL = () => "blob:fake";
+	URL.revokeObjectURL = () => {};
+	let speakCalls = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	Object.assign(globalThis, {
+		fetch: async (url: unknown) => {
+			if (String(url).includes("speak")) {
+				speakCalls += 1;
+				return await new Promise((resolve) => {
+					timer = setTimeout(() => {
+						resolve({ ok: true, status: 200, blob: async () => new Blob(["audio"]) });
+					}, 4000);
+				});
+			}
+			if (String(url).includes("dictate-turn")) {
+				return { ok: true, status: 200, json: async () => ({ sent: true }) };
+			}
+			return { ok: true, status: 200, json: async () => ({ text: "next turn" }) };
+		},
+	});
+	const restore = () => {
+		FakeAnalyser.level = 0;
+		if (timer !== undefined) clearTimeout(timer);
+		Object.assign(globalThis, { fetch: realFetch });
+		Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
+		Object.defineProperty(globalThis, "AbortController", {
+			configurable: true,
+			writable: true,
+			value: realAbort,
+		});
+		URL.createObjectURL = realCreate;
+		URL.revokeObjectURL = realRevoke;
+		(globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+		Object.assign(globalThis, { MediaRecorder: prevRecorder });
+	};
+	return { p, inserted, restore, speakCalls: () => speakCalls, aborts: () => CountingAbortController.aborts };
+}
+
+async function renderBargeFoot(p: PageStandIns, inserted: string[], answerKey: string): Promise<void> {
+	p.render(
+		<>
+			<Composer.Root onSubmit={() => {}} toText={() => ""}>
+				<HandsFreeControls {...controls(inserted)} />
+			</Composer.Root>
+			<AutoReadFoot
+				{...footProps()}
+				arrived
+				answer={{ key: answerKey, markdown: "Hello there, this is a reply that keeps playing." }}
+			/>
+		</>,
+	);
+}
+
+it("barge-in: sustained speech over a reply stops it when echo cancellation applied", async () => {
+	const rig = await bargeRig(true);
+	const { p, inserted, restore } = rig;
+	try {
+		await renderBargeFoot(p, inserted, "barge-answer-1");
+		installBargeMic(true);
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Dictate" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		const abortsAtLevelUp = rig.aborts();
+		const levelUpAt = Date.now();
+		FakeAnalyser.level = 40;
+		const deadline = Date.now() + 4000;
+		while (rig.aborts() <= abortsAtLevelUp && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		FakeAnalyser.level = 0;
+		assert.ok(
+			rig.aborts() > abortsAtLevelUp,
+			"aborts=" + String(rig.aborts()) + " atLevelUp=" + String(abortsAtLevelUp) + " levelUpAt=" + String(levelUpAt),
+		);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		restore();
+	}
+});
+
+it("barge-in stays off when echo cancellation did not apply (plain turn-taking)", async () => {
+	const rig = await bargeRig(false);
+	const { p, inserted, restore } = rig;
+	try {
+		await renderBargeFoot(p, inserted, "barge-answer-2");
+		installBargeMic(false);
+		Object.assign(globalThis, { MediaRecorder: SegmentRecorder, AudioContext: FakeAudioContext });
+		await p.screen.findByRole("button", { name: "Dictate" });
+		await p.user.click(await p.screen.findByRole("button", { name: "Dictate" }));
+		await p.screen.findByRole("button", { name: "Stop" });
+		const abortsAtLevelUp = rig.aborts();
+		FakeAnalyser.level = 40;
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		FakeAnalyser.level = 0;
+		assert.equal(rig.aborts(), abortsAtLevelUp, "no abort from the speech over the reply");
+		assert.deepEqual(p.errors, []);
+	} finally {
+		restore();
 	}
 });
