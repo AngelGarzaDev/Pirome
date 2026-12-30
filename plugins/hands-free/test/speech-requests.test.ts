@@ -183,6 +183,13 @@ describe("speech error text for the page", () => {
 		);
 	});
 
+	it("says the sign-in was refused on a 401", () => {
+		assert.equal(
+			speechErrorText("Transcription", 401, "Unauthorized"),
+			"Your sign-in was not accepted — reload the page and sign in again.",
+		);
+	});
+
 	it("falls back plainly when the server sent no reason", () => {
 		assert.equal(speechErrorText("Transcription", 502, ""), "Transcription failed — please try again.");
 		assert.equal(speechErrorText("Transcription", 400, ""), "No usable audio was recorded — please try again.");

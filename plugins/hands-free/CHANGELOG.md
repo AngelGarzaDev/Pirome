@@ -2,6 +2,9 @@
 
 ### Fixed
 
+- Dictation and read-aloud never reached the speech routes: the page fetched them with a plain `fetch`,
+  which carries no sign-in, so Roam answered 401 at admission before any route ran. The page now sends its
+  sign-in token as a bearer token on both fetches (as the sign-in plugin's own sign-out does).
 - Dictation failures said only "Transcription failed — please try again." Speech failures are now logged
   on the server and answered with their reason: a service that cannot be reached, takes too long, or
   answers an error (its own message included) now says so in the page, as does a missing API-key

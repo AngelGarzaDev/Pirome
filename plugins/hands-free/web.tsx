@@ -1,4 +1,4 @@
-import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import { defineFacet, PAGE_SIGN_IN_STORAGE, SIGN_IN_STORAGE, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	Components,
 	componentOf,
@@ -29,6 +29,25 @@ import {
 } from "./speech-client.ts";
 
 const SETTINGS_READ = ["sttUrl", "sttModel", "ttsUrl", "ttsModel", "ttsVoice", "apiKeyRef"] as const;
+
+/**
+ * The page's sign-in token, as this tab was signed in (its session-storage copy, else the origin's): a plain
+ * `fetch` to a plugin route carries no sign-in of its own — Roam answers 401 at admission before the route
+ * ever runs — so the speech routes are fetched with it as a bearer token, as the sign-in plugin's own
+ * sign-out does. `null` signed out (or storage blocked): the route then answers 401 and the page says so.
+ */
+function signInToken(): string | null {
+	try {
+		return sessionStorage.getItem(PAGE_SIGN_IN_STORAGE) ?? localStorage.getItem(SIGN_IN_STORAGE);
+	} catch {
+		return null;
+	}
+}
+
+function speechAuthHeaders(): Record<string, string> {
+	const token = signInToken();
+	return token === null ? {} : { Authorization: `Bearer ${token}` };
+}
 
 /**
  * Hands-free state: one posture for this browser (away from the screen is a device posture, not a chat's),
@@ -174,6 +193,7 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 		try {
 			const res = await fetch(handsFreePlugin.route("transcribe"), {
 				method: "POST",
+				headers: speechAuthHeaders(),
 				body: blob,
 			});
 			if (cancelledRef.current) return;
@@ -367,7 +387,7 @@ export function AutoReadFoot(props: AnswerFootProps) {
 				if (cancelledRef.current || generationRef.current !== generation) break;
 				const res = await fetch(handsFreePlugin.route("speak"), {
 					method: "POST",
-					headers: { "Content-Type": "application/json" },
+					headers: { "Content-Type": "application/json", ...speechAuthHeaders() },
 					body: JSON.stringify({ text: chunk }),
 				});
 				if (cancelledRef.current || generationRef.current !== generation) break;
