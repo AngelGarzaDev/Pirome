@@ -1,4 +1,4 @@
-import { contribute, defineFacet, method, str } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, contribute, defineFacet, method, reportError, str } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpResponse, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SpeechKind, SpeechSettings } from "./contract.ts";
 import { handsFreePlugin } from "./plugin.ts";
@@ -9,6 +9,7 @@ import {
 	DEFAULT_SETTINGS,
 	resolveSecretRef,
 	type SpeechSettingsValue,
+	upstreamErrorText,
 } from "./speech-client.ts";
 
 const SettingsDoc = handsFreePlugin.document("settings", {
@@ -66,6 +67,26 @@ async function readBody(
 	return out;
 }
 
+/** A server-side speech failure: logged where Pi Roam's log is read (never the audio or the key), and answered
+ * with the reason in words, so the page can tell an unreachable service from a misconfigured one instead of
+ * a bare "try again". */
+function fail(status: number, message: string, what: string, error?: unknown): HttpResponse {
+	reportError(what, error ?? new Error(message), BACKGROUND_CONTEXT);
+	return { kind: "error", status, message };
+}
+
+function serviceHost(url: string): string {
+	try {
+		return new URL(url).host;
+	} catch {
+		return "";
+	}
+}
+
+function isTimeout(error: unknown): boolean {
+	return error instanceof Error && error.name === "TimeoutError";
+}
+
 function requestContentType(request: unknown): string {
 	const headers = (request as { headers?: Headers }).headers;
 	return headers?.get("content-type") ?? "audio/webm";
@@ -76,7 +97,9 @@ async function transcribe(
 	speech: SettingsReader,
 	ctx: { principal?: { kind?: string } },
 ): Promise<HttpResponse> {
-	if (ctx.principal?.kind !== "person") return { kind: "error", status: 403 };
+	if (ctx.principal?.kind !== "person") {
+		return { kind: "error", status: 403, message: "You must be signed in to dictate." };
+	}
 	const settings: SpeechSettingsValue = {
 		sttUrl: speech.sttUrl.value,
 		sttModel: speech.sttModel.value,
@@ -85,31 +108,85 @@ async function transcribe(
 		ttsVoice: speech.ttsVoice.value,
 		apiKeyRef: speech.apiKeyRef.value,
 	};
-	if (!settings.sttUrl) return { kind: "error", status: 409 };
+	if (!settings.sttUrl) {
+		return {
+			kind: "error",
+			status: 409,
+			message: "Set up speech services first in Settings → Speech.",
+		};
+	}
 	let audio: Uint8Array;
 	try {
 		audio = await readBody(request, MAX_CLIP_BYTES);
 	} catch {
-		return { kind: "error", status: 413 };
+		return { kind: "error", status: 413, message: "That recording is too large — record a shorter clip." };
 	}
-	if (audio.length === 0) return { kind: "error", status: 400 };
+	if (audio.length === 0) return { kind: "error", status: 400, message: "No audio was recorded." };
 	const key = resolveSecretRef(settings.apiKeyRef, process.env);
-	if (settings.apiKeyRef && !key) return { kind: "error", status: 500 };
+	if (settings.apiKeyRef && !key) {
+		return fail(
+			500,
+			"The speech API key is not set on the machine running Pi Roam — see Settings → Speech.",
+			`hands-free: API key environment variable ${settings.apiKeyRef} is not set`,
+		);
+	}
+	let built: ReturnType<typeof buildTranscribeRequest>;
 	try {
-		const built = buildTranscribeRequest(settings, audio, requestContentType(request), key);
-		const res = await fetch(built.url, {
+		built = buildTranscribeRequest(settings, audio, requestContentType(request), key);
+	} catch (error) {
+		return fail(
+			500,
+			"The speech-to-text settings are invalid — check Settings → Speech.",
+			"hands-free: could not build the transcription request",
+			error,
+		);
+	}
+	const host = serviceHost(built.url);
+	let res: Response;
+	try {
+		res = await fetch(built.url, {
 			signal: AbortSignal.timeout(60000),
 			method: "POST",
 			headers: built.headers,
 			body: built.form,
 		});
-		if (!res.ok) return { kind: "error", status: 502 };
-		const json = (await res.json()) as { text?: unknown };
-		const text = typeof json.text === "string" ? json.text.trim() : "";
-		return { kind: "json", value: { text } };
-	} catch {
-		return { kind: "error", status: 502 };
+	} catch (error) {
+		if (isTimeout(error)) {
+			return fail(
+				504,
+				`The speech-to-text service at ${host} took too long to answer.`,
+				"hands-free: transcription timed out",
+				error,
+			);
+		}
+		return fail(
+			502,
+			`Could not reach the speech-to-text service at ${host} — check Settings → Speech and that the service is running.`,
+			"hands-free: transcription service unreachable",
+			error,
+		);
 	}
+	if (!res.ok) {
+		const excerpt = upstreamErrorText(await res.text().catch(() => ""));
+		return fail(
+			502,
+			`The speech-to-text service answered ${res.status}${excerpt ? `: ${excerpt}` : ""}.`,
+			`hands-free: transcription service answered ${res.status}${excerpt ? ` (${excerpt})` : ""}`,
+		);
+	}
+	let json: { text?: unknown };
+	try {
+		json = (await res.json()) as { text?: unknown };
+	} catch (error) {
+		return fail(
+			502,
+			"The speech-to-text service sent a reply Pi Roam could not read.",
+			"hands-free: transcription reply was not JSON",
+			error,
+		);
+	}
+	const text = typeof json.text === "string" ? json.text.trim() : "";
+	return { kind: "json", value: { text } };
 }
 
 async function speak(
@@ -117,7 +194,9 @@ async function speak(
 	speech: SettingsReader,
 	ctx: { principal?: { kind?: string } },
 ): Promise<HttpResponse> {
-	if (ctx.principal?.kind !== "person") return { kind: "error", status: 403 };
+	if (ctx.principal?.kind !== "person") {
+		return { kind: "error", status: 403, message: "You must be signed in to hear replies read aloud." };
+	}
 	const settings: SpeechSettingsValue = {
 		sttUrl: speech.sttUrl.value,
 		sttModel: speech.sttModel.value,
@@ -126,39 +205,100 @@ async function speak(
 		ttsVoice: speech.ttsVoice.value,
 		apiKeyRef: speech.apiKeyRef.value,
 	};
-	if (!settings.ttsUrl) return { kind: "error", status: 409 };
+	if (!settings.ttsUrl) {
+		return {
+			kind: "error",
+			status: 409,
+			message: "Set up speech services first in Settings → Speech.",
+		};
+	}
 	let text = "";
 	try {
 		const bytes = await readBody(request, MAX_SPEAK_BODY_BYTES);
 		const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { text?: unknown };
 		text = typeof parsed.text === "string" ? parsed.text.trim() : "";
 	} catch {
-		return { kind: "error", status: 400 };
+		return { kind: "error", status: 400, message: "That text could not be read aloud." };
 	}
-	if (!text || text.length > 4000) return { kind: "error", status: 400 };
+	if (!text || text.length > 4000)
+		return { kind: "error", status: 400, message: "That text could not be read aloud." };
 	const key = resolveSecretRef(settings.apiKeyRef, process.env);
-	if (settings.apiKeyRef && !key) return { kind: "error", status: 500 };
+	if (settings.apiKeyRef && !key) {
+		return fail(
+			500,
+			"The speech API key is not set on the machine running Pi Roam — see Settings → Speech.",
+			`hands-free: API key environment variable ${settings.apiKeyRef} is not set`,
+		);
+	}
+	let built: ReturnType<typeof buildSpeakRequest>;
 	try {
-		const built = buildSpeakRequest(settings, text, key);
-		const res = await fetch(built.url, {
+		built = buildSpeakRequest(settings, text, key);
+	} catch (error) {
+		return fail(
+			500,
+			"The text-to-speech settings are invalid — check Settings → Speech.",
+			"hands-free: could not build the speech request",
+			error,
+		);
+	}
+	const host = serviceHost(built.url);
+	let res: Response;
+	try {
+		res = await fetch(built.url, {
 			signal: AbortSignal.timeout(60000),
 			method: "POST",
 			headers: built.headers,
 			body: built.body,
 		});
-		if (!res.ok) return { kind: "error", status: 502 };
-		const buf = new Uint8Array(await res.arrayBuffer());
-		if (buf.length > 25 * 1024 * 1024) return { kind: "error", status: 502 };
-		const mime = res.headers.get("content-type")?.split(";")[0] || "audio/mpeg";
-		return {
-			kind: "bytes",
-			mime,
-			size: buf.length,
-			read: async (offset: number, length: number) => buf.subarray(offset, offset + length),
-		};
-	} catch {
-		return { kind: "error", status: 502 };
+	} catch (error) {
+		if (isTimeout(error)) {
+			return fail(
+				504,
+				`The text-to-speech service at ${host} took too long to answer.`,
+				"hands-free: speech timed out",
+				error,
+			);
+		}
+		return fail(
+			502,
+			`Could not reach the text-to-speech service at ${host} — check Settings → Speech and that the service is running.`,
+			"hands-free: speech service unreachable",
+			error,
+		);
 	}
+	if (!res.ok) {
+		const excerpt = upstreamErrorText(await res.text().catch(() => ""));
+		return fail(
+			502,
+			`The text-to-speech service answered ${res.status}${excerpt ? `: ${excerpt}` : ""}.`,
+			`hands-free: speech service answered ${res.status}${excerpt ? ` (${excerpt})` : ""}`,
+		);
+	}
+	let buf: Uint8Array;
+	try {
+		buf = new Uint8Array(await res.arrayBuffer());
+	} catch (error) {
+		return fail(
+			502,
+			"The text-to-speech service sent a reply Pi Roam could not read.",
+			"hands-free: speech reply could not be read",
+			error,
+		);
+	}
+	if (buf.length > 25 * 1024 * 1024) {
+		return fail(
+			502,
+			"The text-to-speech service sent more audio than Pi Roam can play.",
+			"hands-free: speech reply too large",
+		);
+	}
+	const mime = res.headers.get("content-type")?.split(";")[0] || "audio/mpeg";
+	return {
+		kind: "bytes",
+		mime,
+		size: buf.length,
+		read: async (offset: number, length: number) => buf.subarray(offset, offset + length),
+	};
 }
 
 export default defineFacet((host) => {

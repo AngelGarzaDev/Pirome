@@ -122,6 +122,55 @@ export function buildTranscribeRequest(
 	};
 }
 
+/** The useful part of a speech service's error body: an OpenAI-style
+ * `{error:{message}}` (or a plain-message body) flattened to one bounded line,
+ * so a failure upstream can be shown to the signed-in person and logged
+ * without handing them a wall of JSON. */
+export function upstreamErrorText(body: string): string {
+	const raw = body.trim();
+	if (!raw) return "";
+	let text = raw;
+	try {
+		const parsed = JSON.parse(raw) as {
+			error?: { message?: unknown } | string;
+			message?: unknown;
+		};
+		if (typeof parsed?.error === "string") text = parsed.error;
+		else if (parsed?.error && typeof parsed.error.message === "string") text = parsed.error.message;
+		else if (typeof parsed?.message === "string") text = parsed.message;
+	} catch {
+		// Not JSON: the body itself is the message.
+	}
+	const clean = text
+		.replace(/\p{Cc}+/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	return clean.length > 200 ? clean.slice(0, 197).trimEnd() + "…" : clean;
+}
+
+/**
+ * What the page tells the person when a speech route answers an error: the
+ * server's own reason for the statuses the server sets (misconfigured,
+ * unreachable, timed out, upstream answered), and a plain fallback for
+ * anything else (a proxy's or the framework's bare status). `body` is the
+ * error response's text.
+ */
+export function speechErrorText(what: "Transcription" | "Read-aloud", status: number, body: string): string {
+	const detail = upstreamErrorText(body);
+	if (status === 409) return "Set up speech services first in Settings → Speech.";
+	if (status === 403) {
+		return what === "Transcription"
+			? "You must be signed in to dictate."
+			: "You must be signed in to hear replies read aloud.";
+	}
+	if (status === 413) return detail || "That recording is too large — record a shorter clip.";
+	if (status === 400) return detail || "No usable audio was recorded — please try again.";
+	if (status === 500 || status === 502 || status === 504) {
+		return detail || `${what} failed — please try again.`;
+	}
+	return `${what} failed (status ${status}) — please try again.`;
+}
+
 const RECORDING_CANDIDATES = [
 	"audio/webm;codecs=opus",
 	"audio/webm",

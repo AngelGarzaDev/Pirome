@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Fixed
+
+- Dictation failures said only "Transcription failed — please try again." Speech failures are now logged
+  on the server and answered with their reason: a service that cannot be reached, takes too long, or
+  answers an error (its own message included) now says so in the page, as does a missing API-key
+  environment variable. Read-aloud failures likewise.
+
 ### Changed
 
 - Renamed `angel.hands-free` → `pirome.hands-free`. The seeded Speech settings thing starts empty under
