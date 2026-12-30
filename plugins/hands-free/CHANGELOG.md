@@ -11,6 +11,10 @@
 
 ### Fixed
 
+- Replies were never read aloud: the answer foot mounts only once an answer is finished, with
+  `arrived` already true, so watching for its false-to-true transition never fired. A foot mounting
+  into an already hands-free session now reads its just-arrived answer once; historical answers and
+  answers present when hands-free is turned on stay silent.
 - Detector-completed turns were transcribed and inserted but never sent: the agent received nothing
   until the composer was submitted by hand. A detector-ended segment now submits the composer (the
   composer's own submit action) as the turn.

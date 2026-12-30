@@ -669,11 +669,15 @@ export function AutoReadFoot(props: AnswerFootProps) {
 
 	const playRef = useRef(play);
 	playRef.current = play;
-	const wasArrived = useRef(props.arrived);
+	// The foot mounts only once the answer is finished and revealed, with `arrived` already true for an
+	// answer written in while shown — there is no false-to-true transition to watch. So the first pass
+	// decides: an answer that arrives into a session already hands-free is read once, here; one that
+	// was already on screen when hands-free turns on is not read (every such foot would speak at once).
+	const startedRef = useRef(false);
 	useEffect(() => {
-		const became = props.arrived && !wasArrived.current;
-		wasArrived.current = props.arrived;
-		if (!handsFree || !became || chunks.length === 0 || READ_ALOUD.has(props.answer.key)) return;
+		if (startedRef.current) return;
+		startedRef.current = true;
+		if (!handsFree || !props.arrived || chunks.length === 0 || READ_ALOUD.has(props.answer.key)) return;
 		READ_ALOUD.add(props.answer.key);
 		void playRef.current();
 	}, [handsFree, props.arrived, props.answer.key, chunks.length]);

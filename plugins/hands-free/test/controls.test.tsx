@@ -337,6 +337,75 @@ it("draws no Listen button on an answer foot while hands-free is off", async () 
 	assert.deepEqual(p.errors, []);
 });
 
+/** A stand-in `Audio` that ends at once, and a speak route answering one fake clip per call. */
+class FakeAudio {
+	onended: (() => void) | null = null;
+	onerror: ((event: unknown) => void) | null = null;
+	play(): Promise<void> {
+		queueMicrotask(() => this.onended?.());
+		return Promise.resolve();
+	}
+	pause(): void {}
+}
+
+function stubSpeak(): { calls: () => number; restore: () => void } {
+	let calls = 0;
+	const realFetch = globalThis.fetch;
+	const realAudio = globalThis.Audio;
+	const realCreate = URL.createObjectURL;
+	const realRevoke = URL.revokeObjectURL;
+	Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: FakeAudio });
+	Object.assign(globalThis, {
+		fetch: async () => {
+			calls += 1;
+			return { ok: true, status: 200, blob: async () => new Blob(["audio"]) };
+		},
+	});
+	URL.createObjectURL = () => "blob:fake";
+	URL.revokeObjectURL = () => {};
+	return {
+		calls: () => calls,
+		restore: () => {
+			Object.assign(globalThis, { fetch: realFetch });
+			Object.defineProperty(globalThis, "Audio", { configurable: true, writable: true, value: realAudio });
+			URL.createObjectURL = realCreate;
+			URL.revokeObjectURL = realRevoke;
+		},
+	};
+}
+
+it("reads a just-arrived answer aloud when hands-free is already on", async () => {
+	const p = await startPage(true);
+	const speak = stubSpeak();
+	try {
+		// The foot mounts at completion with arrived already true (written in while shown). Its own key:
+		// answers already read in this page's life are never read twice, across tests too.
+		p.render(<AutoReadFoot {...footProps()} arrived answer={{ key: "fresh-answer", markdown: "Hello there." }} />);
+		await p.screen.findByText("built-in foot");
+		const deadline = Date.now() + 5000;
+		while (speak.calls() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+		assert.equal(speak.calls(), 1);
+		assert.equal(p.screen.queryByRole("alert"), null);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		speak.restore();
+	}
+});
+
+it("does not read a historical answer aloud", async () => {
+	const p = await startPage(true);
+	const speak = stubSpeak();
+	try {
+		p.render(<AutoReadFoot {...footProps()} />);
+		await p.screen.findByText("built-in foot");
+		await new Promise((r) => setTimeout(r, 400));
+		assert.equal(speak.calls(), 0);
+		assert.deepEqual(p.errors, []);
+	} finally {
+		speak.restore();
+	}
+});
+
 it("draws no Listen button on an answer foot while hands-free is on", async () => {
 	const p = await startPage(true);
 	p.render(<AutoReadFoot {...footProps()} />);
