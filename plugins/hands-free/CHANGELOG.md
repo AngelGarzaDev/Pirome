@@ -10,6 +10,10 @@
 
 ### Fixed
 
+- The filter hid a going run's live line too, so the transcript's bottom showed no "Working…" text or comet
+  while the agent worked — a blank bottom with no sign anything was happening. The live line (its working
+  comet drawn only while the run goes on) now stays visible while hands-free is on; its settled summary hides
+  again like every other finished work row.
 - Turn-based segments arrived at the speech service undecodable: shedding idle audio trimmed slices
   from the front of a running recorder, stripping the container header (WebM/MP4/Ogg) the service's
   decoder needs. Idle stretch is now shed by rotating to a fresh recorder instead of trimming, and a
