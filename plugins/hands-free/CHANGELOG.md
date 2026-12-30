@@ -2,6 +2,11 @@
 
 ### Added
 
+- Browser audio DSP on the mic: capture now asks the browser for echo cancellation, noise
+  suppression, and automatic gain control (plus mono), so read-aloud playback does not leak into the
+  mic, fans and room hum are removed, and quiet speech is leveled before it reaches the recorder and
+  the silence detector. Preferences only — a browser or device that cannot honour a constraint steps
+  down to plainer audio and still opens the mic.
 - Turn-based dictation: while hands-free is on, the mic listens continuously and a loudness detector
   ends each utterance at the pause in speech, so segments transcribe and land at the cursor with no
   Stop tap (Stop now ends listening manually, transcribing the current stretch first). Capture is

@@ -40,6 +40,7 @@ class EmittingRecorder extends FakeRecorder {
 }
 
 let micCalls = 0;
+let micConstraints: MediaStreamConstraints[] = [];
 let page: PageStandIns | null = null;
 
 function installFakeMic(): void {
@@ -50,8 +51,9 @@ function installFakeMic(): void {
 	Object.defineProperty(globalThis.navigator, "mediaDevices", {
 		configurable: true,
 		value: {
-			getUserMedia: async () => {
+			getUserMedia: async (constraints: MediaStreamConstraints) => {
 				micCalls += 1;
+				micConstraints.push(constraints);
 				return stream;
 			},
 		},
@@ -60,6 +62,7 @@ function installFakeMic(): void {
 
 async function startPage(rememberedOn: boolean): Promise<PageStandIns> {
 	micCalls = 0;
+	micConstraints = [];
 	page = await pageStandIns(rememberedOn ? { storage: { "pirome.hands-free:on": "on" } } : {}, context);
 	// After the stand-ins stand up: they install the page globals (navigator among them), so the fake
 	// mic must land on the navigator the components will see.
@@ -115,6 +118,65 @@ it("one tap on Hands-free begins listening, with no second tap on Dictate", asyn
 	// attempt superseded; a real page opens it once.)
 	await p.screen.findByRole("button", { name: "Stop" });
 	assert.ok(micCalls >= 1, "the mic opened from the toggle tap");
+	assert.deepEqual(p.errors, []);
+});
+
+it("opens the mic with the browser's echo cancellation, noise suppression and gain control on", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	p.render(<HandsFreeControls {...controls(inserted)} />);
+	installFakeMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	await p.screen.findByRole("button", { name: "Stop" });
+	// The capture asks for the browser's DSP (and mono) up front, in the constraints themselves, so
+	// the recorder hears the cleaned signal — not the raw device stream.
+	assert.ok(micConstraints.length >= 1);
+	assert.deepEqual(micConstraints[0], {
+		audio: {
+			echoCancellation: true,
+			noiseSuppression: true,
+			autoGainControl: true,
+			channelCount: { ideal: 1 },
+		},
+	});
+	assert.deepEqual(p.errors, []);
+});
+
+/** A mic that hard-rejects every constrained attempt and only opens for plain audio. */
+function installOverconstrainedMic(): void {
+	const stream = {
+		getTracks: () => [{ stop: () => {} }],
+	} as unknown as MediaStream;
+	Object.assign(globalThis, { MediaRecorder: FakeRecorder });
+	Object.defineProperty(globalThis.navigator, "mediaDevices", {
+		configurable: true,
+		value: {
+			getUserMedia: async (constraints: MediaStreamConstraints) => {
+				micCalls += 1;
+				micConstraints.push(constraints);
+				if (constraints.audio !== true) {
+					const error = new Error("cannot satisfy constraints");
+					error.name = "OverconstrainedError";
+					throw error;
+				}
+				return stream;
+			},
+		},
+	});
+}
+
+it("steps down to plain audio when the browser rejects the DSP constraints", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	p.render(<HandsFreeControls {...controls(inserted)} />);
+	installOverconstrainedMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	// The constrained attempts are refused, plain audio opens the mic, and listening starts anyway:
+	// a device that cannot honour a constraint must not lose the mic.
+	await p.screen.findByRole("button", { name: "Stop" });
+	assert.deepEqual(micConstraints.at(-1), { audio: true });
 	assert.deepEqual(p.errors, []);
 });
 

@@ -23,6 +23,8 @@ import { handsFreePlugin } from "./plugin.ts";
 import {
 	cleanSettings,
 	DEFAULT_SETTINGS,
+	isOverconstrainedError,
+	microphoneConstraintAttempts,
 	pickRecordingMime,
 	type SpeechSettingsValue,
 	speechChunks,
@@ -457,10 +459,32 @@ function DictateButton({ insert, autoStart }: ComposerButtonProps & { autoStart?
 			if (micOwner === micTokenRef.current && startGenerationRef.current === generation) micOwner = null;
 		};
 		setState("starting");
-		let stream: MediaStream;
-		try {
-			stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-		} catch {
+		// Open the mic with the browser's DSP on (echo cancellation, noise suppression, gain control —
+		// see microphoneConstraintAttempts): the processing happens in the capture path, so both the
+		// recorder and the loudness detector hear the cleaned signal. A browser that hard-rejects a
+		// constraint steps down the ladder to plainer audio; any other failure (refused permission, no
+		// device) stops here instead of retrying.
+		let stream: MediaStream | undefined;
+		for (const constraints of microphoneConstraintAttempts()) {
+			try {
+				stream = await navigator.mediaDevices.getUserMedia(constraints);
+				break;
+			} catch (error) {
+				if (generation !== startGenerationRef.current) return;
+				if (cancelledRef.current) {
+					releaseIfMine();
+					setState("idle");
+					return;
+				}
+				if (!isOverconstrainedError(error)) {
+					releaseIfMine();
+					setError("Microphone access was refused.");
+					setState("idle");
+					return;
+				}
+			}
+		}
+		if (stream === undefined) {
 			releaseIfMine();
 			setError("Microphone access was refused.");
 			setState("idle");

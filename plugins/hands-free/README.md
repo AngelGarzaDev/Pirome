@@ -36,8 +36,12 @@ per-answer Listen buttons — is gone.
   the next stretch. Tap Stop only to end listening manually (it transcribes
   the current stretch first). While a reply is being read aloud, captured
   audio is dropped — the turns take turns — and listening resumes when the
-  reply ends. Recording happens in your browser; a stretch is sent only
-  when you stop speaking. While hands-free is off there is no Dictate
+  reply ends. Recording happens in your browser, and the capture asks the
+  browser for its own audio cleaning first — echo cancellation (so replies
+  playing aloud do not leak back into the mic), noise suppression (fans
+  and room hum), and automatic gain (quiet or distant speech brought up to
+  a steady level). A device that cannot honour one of those simply opens
+  the mic with less; a stretch is sent only when you stop speaking. While hands-free is off there is no Dictate
   button at all — typing is manual, by design: no in-between.
 - **Big approve/deny buttons** — actions that require a person's consent
   (the GitHub plugin's push approval) keep requiring a **physical tap**,
