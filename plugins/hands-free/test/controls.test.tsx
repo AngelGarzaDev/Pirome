@@ -72,9 +72,12 @@ afterEach(async () => {
 	page = null;
 });
 
-function controls(inserted: string[], conversation = "1"): ComposerButtonProps {
+function controls(inserted: string[], conversation: string | undefined = "1"): ComposerButtonProps {
 	return {
-		where: { workspace: ids.workspace("pi"), conversation: ids.conversation(conversation) },
+		where: {
+			workspace: ids.workspace("pi"),
+			...(conversation === undefined ? {} : { conversation: ids.conversation(conversation) }),
+		},
 		insert: (value) => {
 			if (typeof value === "string") inserted.push(value);
 		},
@@ -131,6 +134,26 @@ it("resumes listening when the same session remounts the composer", async () => 
 	await p.screen.findByRole("button", { name: "Dictate" });
 	await p.screen.findByRole("button", { name: "Stop" });
 	assert.ok(micCalls > calls, "the remounted composer opened the mic again");
+	assert.deepEqual(p.errors, []);
+});
+
+it("keeps hands-free when the first message creates the conversation", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	// The composer before a session exists has no conversation: turning hands-free on there, then the
+	// first message creating the conversation and mounting its composer, is not a navigation.
+	p.render(<HandsFreeControls key="new" {...controls(inserted, undefined)} />);
+	installFakeMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	await p.screen.findByRole("button", { name: "Stop" });
+	const calls = micCalls;
+	p.render(<HandsFreeControls key="created" {...controls(inserted)} />);
+	await p.screen.findByRole("button", { name: "Hands-free on" });
+	const deadline = Date.now() + 5000;
+	while (micCalls <= calls && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+	await p.screen.findByRole("button", { name: "Stop" });
+	assert.ok(micCalls > calls, "listening continued into the created session");
 	assert.deepEqual(p.errors, []);
 });
 

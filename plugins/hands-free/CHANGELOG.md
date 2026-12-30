@@ -11,6 +11,10 @@
 
 ### Fixed
 
+- Hands-free turned itself off after the first message of a new session: the conversation-less
+  composer counted as a session for navigation, so mounting for the conversation that first message
+  created read as navigating away and cleared the mode. Only a mount for a different real conversation
+  counts as navigation now.
 - Read-aloud audio fetched fine but would not play: the page CSP's `media-src` blocked the blob URL
   the fetched bytes play from (Firefox rejects it with NotSupportedError). The plugin now contributes
   `media-src blob:` to the page CSP, as the Files viewer does for its pictures.
