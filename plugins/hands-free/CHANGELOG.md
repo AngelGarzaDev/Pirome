@@ -22,10 +22,11 @@
   from the front of a running recorder, stripping the container header (WebM/MP4/Ogg) the service's
   decoder needs. Idle stretch is now shed by rotating to a fresh recorder instead of trimming, and a
   segment is only ever its own recorder's slices from the first.
-- Switching sessions (or reloading the tab) left hands-free showing on while nothing listened: the
-  composer remounts per conversation and a fresh mount sat idle. Listening now resumes on remount in a
-  tab where hands-free was tapped on (one mic per page; a second pane says so instead of opening
-  another). A fresh tab still waits for a tap on Dictate.
+- Hands-free is now scoped to its session: navigating to another session turns it off and forgets it
+  (storage and resume cleared), so coming back starts off — superseding the earlier resume-across-
+  switches behavior. Remounting within the same session (a tab reload, a replayed mount) still resumes
+  listening (one mic per page; a second pane says so instead of opening another). A fresh tab still
+  waits for a tap on Dictate.
 - Dictation and read-aloud never reached the speech routes: the page fetched them with a plain `fetch`,
   which carries no sign-in, so Roam answered 401 at admission before any route ran. The page now sends its
   sign-in token as a bearer token on both fetches (as the sign-in plugin's own sign-out does).

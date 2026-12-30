@@ -72,9 +72,9 @@ afterEach(async () => {
 	page = null;
 });
 
-function controls(inserted: string[]): ComposerButtonProps {
+function controls(inserted: string[], conversation = "1"): ComposerButtonProps {
 	return {
-		where: { workspace: ids.workspace("pi"), conversation: ids.conversation("1") },
+		where: { workspace: ids.workspace("pi"), conversation: ids.conversation(conversation) },
 		insert: (value) => {
 			if (typeof value === "string") inserted.push(value);
 		},
@@ -115,22 +115,43 @@ it("one tap on Hands-free begins listening, with no second tap on Dictate", asyn
 	assert.deepEqual(p.errors, []);
 });
 
-it("resumes listening when a session switch remounts the composer", async () => {
+it("resumes listening when the same session remounts the composer", async () => {
 	const inserted: string[] = [];
 	const p = await startPage(false);
-	p.render(<HandsFreeControls key="conv1" {...controls(inserted)} />);
+	p.render(<HandsFreeControls key="a" {...controls(inserted)} />);
 	installFakeMic();
 	await p.screen.findByRole("button", { name: "Hands-free" });
 	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
 	await p.screen.findByRole("button", { name: "Stop" });
 	const calls = micCalls;
-	// The real session view keys its composer by conversation, so a switch remounts it (a key change
-	// here) with the mode remembered on: listening resumes there instead of sitting idle.
-	p.render(<HandsFreeControls key="conv2" {...controls(inserted)} />);
+	// A remount inside the same session (a tab reload, a replayed mount) with the mode remembered on:
+	// listening resumes there instead of sitting idle under an "on" button.
+	p.render(<HandsFreeControls key="b" {...controls(inserted)} />);
 	// The old tree's Stop is still on screen until the remount commits: its idle Dictate is the sign.
 	await p.screen.findByRole("button", { name: "Dictate" });
 	await p.screen.findByRole("button", { name: "Stop" });
 	assert.ok(micCalls > calls, "the remounted composer opened the mic again");
+	assert.deepEqual(p.errors, []);
+});
+
+it("turns hands-free off when navigating to another session, and forgets it", async () => {
+	const inserted: string[] = [];
+	const p = await startPage(false);
+	p.render(<HandsFreeControls key="a" {...controls(inserted)} />);
+	installFakeMic();
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	await p.user.click(await p.screen.findByRole("button", { name: "Hands-free" }));
+	await p.screen.findByRole("button", { name: "Stop" });
+	// The real session view keys its composer by conversation, so a switch remounts it for the new
+	// conversation: hands-free turns off there, Dictate gone.
+	p.render(<HandsFreeControls key="b" {...controls(inserted, "2")} />);
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
+	assert.equal(p.screen.queryByRole("button", { name: "Stop" }), null);
+	// Coming back to the first session finds it still off: the setting was forgotten, not remembered.
+	p.render(<HandsFreeControls key="c" {...controls(inserted)} />);
+	await p.screen.findByRole("button", { name: "Hands-free" });
+	assert.equal(p.screen.queryByRole("button", { name: "Dictate" }), null);
 	assert.deepEqual(p.errors, []);
 });
 
