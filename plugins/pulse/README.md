@@ -16,8 +16,13 @@ you even when you're looking elsewhere.
   never shows — what it needs is already in front of you there — and navigating to that session takes
   its toast away instead of leaving it over the chat, or resurfacing it later.
 - **Browser notifications (opt-in).** While the tab is hidden or unfocused, the same arrival also arrives as
-  a browser notification; clicking it opens the session. While the tab is hidden, its title carries the
-  blocked count, no permission needed.
+  a browser notification; clicking it opens the session. A notification is an alert of its kind: with
+  "Sessions blocked on you" off, blocked arrivals do not notify either, whatever the browser switch says.
+  The switch shows this browser's effective state — the per-person preference and this browser's own
+  permission together — so a preference turned on in another browser reads off here, with the reason named,
+  until this browser grants. While the tab is hidden, its title carries the blocked count, no permission
+  needed; and the count is announced to screen readers as it changes (a visually hidden live region), so
+  arrivals are heard even where no mark carries a row.
 
 "Blocked" is precise: the person's own actionable requests (the coding Inbox's list) name their workspace,
 so a pulse means *you, specifically, are what's missing* — not merely that a run ended. Finished/unseen is
@@ -31,7 +36,8 @@ Per-person preferences (`pirome.pulse.*`), on by default only where they can't s
 - **Sessions that finished** (off): also alert when a run ends with an answer you haven't seen.
 - **Alert toasts** (on): show the toasts at all.
 - **Browser notifications** (off): also notify through the browser while hidden/unfocused. Turning it on
-  asks the browser's permission in that press.
+  asks the browser's permission in that press; the switch reads off in any browser that has not granted it,
+  saying so under the row.
 
 ## How it is built
 

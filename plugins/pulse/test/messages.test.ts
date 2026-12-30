@@ -11,7 +11,9 @@ it("renders every key of every locale", () => {
 				typeof text === "function"
 					? key === "waitingTitle"
 						? [2, "Chat"]
-						: ["Alpha", "Which deploy?"].slice(0, text.length)
+						: key === "blockedAnnouncement"
+							? [2]
+							: ["Alpha", "Which deploy?"].slice(0, text.length)
 					: [];
 			const rendered = messages.render({ key, namespace: messages.namespace, params });
 			assert.equal(typeof rendered, "string", `${entry.locale}:${key} renders`);

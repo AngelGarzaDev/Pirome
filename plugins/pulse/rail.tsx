@@ -21,6 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { markOf, type SessionMarkProps } from "@earendil-works/pi-roam/v1/web/sessions";
+import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useRef, useState } from "react";
 import { applyFinished, finishedEvents, type Seen, type SeenRow } from "./alerts.ts";
 import { FinishedPref } from "./own.ts";
@@ -38,9 +39,11 @@ export function contributeRail(self: FacetSelf): void {
 const HINT_DELAY_MS = 300;
 
 /**
- * The `SessionMark` replacement: the built-in mark's reading (empty, comet dots, failure with its reason's
- * tooltip), with an unread mark pulsing softly. Where the coding rail draws its own look, blocked sessions
- * pulse by web.tsx's annotation instead; this token receives no row, so it cannot know a session is blocked.
+ * The `SessionMark` replacement: the built-in marks' reading — empty, the transcript's comet while working
+ * (the coding composition's own working look, mirrored so the token reads alike wherever it stands),
+ * failure with its reason's tooltip — with an unread mark pulsing softly. Where the coding rail draws its
+ * own look, blocked sessions pulse by web.tsx's annotation instead; this token receives no row, so it
+ * cannot know a session is blocked.
  */
 export function PulseSessionMark({ status, reason }: SessionMarkProps) {
 	const { t } = useMessages(sessionsMessages);
@@ -56,11 +59,7 @@ export function PulseSessionMark({ status, reason }: SessionMarkProps) {
 		case "working":
 			return (
 				<span aria-label={t("markWorking")} className={styles.markSlot} data-session-mark={status} role="img">
-					<span className={styles.workingDots}>
-						<span className={styles.unreadPulse} />
-						<span className={styles.unreadPulse} />
-						<span className={styles.unreadPulse} />
-					</span>
+					<WorkingMark working />
 				</span>
 			);
 		case "failed": {

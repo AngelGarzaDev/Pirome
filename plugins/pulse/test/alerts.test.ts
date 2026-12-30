@@ -16,6 +16,7 @@ import {
 	retainedEvents,
 	type SeenRow,
 } from "../alerts.ts";
+import { browserNotificationsActive } from "../own.ts";
 
 const s1 = ids.workspace("s1");
 const s2 = ids.workspace("s2");
@@ -58,11 +59,24 @@ it("prunes alerts no enabled consumer can show, and keeps the rest", () => {
 	// Every consumer off: nothing can show it, so it is dropped rather than retained growing.
 	prunePulse(off);
 	assert.equal(pulseState().events.length, 0);
-	// Browser notifications alone keep an alert (they ignore the kind prefs, as before).
+	// Browser notifications alone do not keep an alert whose kind is off: a notification is an alert of its
+	// kind, so turning "blocked" off silences its notifications too.
 	applyBlocked([row("r2", s2, "Beta"), row("r4", s1, "Alpha")], 600);
 	prunePulse({ ...off, browser: true });
+	assert.equal(pulseState().events.length, 0);
+	// With its kind on, the browser consumer alone retains it.
+	applyBlocked([row("r5", s2, "Beta")], 700);
+	prunePulse({ ...off, browser: true, blocked: true });
 	assert.equal(pulseState().events.length, 1);
 	dismissPulse(pulseState().events[0]!.id);
+});
+
+it("fires browser notifications only where the preference and this browser's permission agree", () => {
+	assert.equal(browserNotificationsActive(true, "granted"), true);
+	assert.equal(browserNotificationsActive(true, "denied"), false, "granted elsewhere is inert here");
+	assert.equal(browserNotificationsActive(true, "default"), false);
+	assert.equal(browserNotificationsActive(true, "unsupported"), false);
+	assert.equal(browserNotificationsActive(false, "granted"), false);
 });
 
 it("names the focused session from a workspace route, and no chat elsewhere", () => {

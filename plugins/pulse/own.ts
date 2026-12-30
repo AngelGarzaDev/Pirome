@@ -18,3 +18,13 @@ export const BrowserPref = pulsePlugin.preference<boolean>("browser", { version:
 
 /** Every preference this plugin declares, for the server to contribute. */
 export const PulsePreferences = [BlockedPref, FinishedPref, ToastsPref, BrowserPref];
+
+/**
+ * Whether browser notifications actually fire here: the per-person preference (stored once, read in every
+ * browser) *and* this browser's own Notification permission, granted in this browser. Permission is
+ * per-browser, so a preference turned on elsewhere stays inert until this browser grants it — the row
+ * shows that state instead of a misleading "on" (see web.tsx's BrowserRow).
+ */
+export function browserNotificationsActive(preferenceOn: boolean, permission: string): boolean {
+	return preferenceOn && permission === "granted";
+}
