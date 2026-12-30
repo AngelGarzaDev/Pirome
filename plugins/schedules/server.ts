@@ -6,14 +6,15 @@ import {
 	type Ctx,
 	contribute,
 	defineFacet,
-	type EpochMs,
 	epochNow,
 	invalid,
+	NO_TIME,
 	type PiRoamPrincipal,
 	type SessionId,
 } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { JobKind, type JobState } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { type JobRow, Scheduler, SchedulesStore } from "./own.server.ts";
 import { schedulesPlugin } from "./plugin.ts";
 import { nextAfter, resolveSchedule } from "./schedule.ts";
@@ -38,9 +39,9 @@ function toState(row: JobRow): JobState {
 		enabled: row.enabled,
 		missed: row.missed,
 		...(row.maxRuns > 0 ? { maxRuns: row.maxRuns } : {}),
-		...(row.expiresAt > 0 ? { expiresAt: row.expiresAt as JobState["expiresAt"] } : {}),
-		...(row.nextRunAt > 0 ? { nextRunAt: row.nextRunAt as EpochMs } : {}),
-		...(row.lastRunAt > 0 ? { lastRunAt: row.lastRunAt as EpochMs } : {}),
+		...(row.expiresAt > NO_TIME ? { expiresAt: row.expiresAt } : {}),
+		...(row.nextRunAt > NO_TIME ? { nextRunAt: row.nextRunAt } : {}),
+		...(row.lastRunAt > NO_TIME ? { lastRunAt: row.lastRunAt } : {}),
 		runCount: row.runCount,
 		status: row.status,
 		lastError: row.lastError,
@@ -51,7 +52,7 @@ function toState(row: JobRow): JobState {
 function noRow(session: SessionId): JobState {
 	return {
 		prompt: "",
-		schedule: { kind: "every", everyMs: 3_600_000, anchorAt: 0 as EpochMs },
+		schedule: { kind: "every", everyMs: 3_600_000, anchorAt: NO_TIME },
 		session,
 		enabled: false,
 		missed: "catch_up_one",
@@ -85,24 +86,26 @@ export default defineFacet((host) => {
 				configure: async (fields, ctx) => {
 					const now = epochNow();
 					if (fields.expiresAt !== undefined && fields.expiresAt <= now) {
-						throw invalid("args", "schedules: the end time must be in the future");
+						throw invalid("args", "schedules: the end time must be in the future", {
+							message: messages.message("badEndTime"),
+						});
 					}
 					const current = await store.one({ job: thing }, ctx);
-					if (current === null) throw invalid("args", "schedules: this job has no stored row");
+					if (current === null) {
+						throw invalid("args", "schedules: this job has no stored row", {
+							message: messages.message("noRow"),
+						});
+					}
 					const spec = fields.schedule === undefined ? undefined : resolveSchedule(fields.schedule, now);
-					const next = spec === undefined ? undefined : (nextAfter(spec, now) ?? 0);
+					// Only the fields given travel to the store, with `now`: it derives the next run and standing
+					// from the row as stored in its transaction (a parallel write applies to the committed row).
 					const row = await store.configure(
 						{
 							job: thing,
 							fields: {
+								now,
 								...(fields.prompt === undefined ? {} : { prompt: fields.prompt }),
-								...(spec === undefined
-									? {}
-									: {
-											schedule: spec,
-											nextRunAt: next,
-											...(current.enabled ? { status: "scheduled" as const } : {}),
-										}),
+								...(spec === undefined ? {} : { schedule: spec }),
 								...(fields.missed === undefined ? {} : { missed: fields.missed }),
 								...(fields.maxRuns === undefined ? {} : { maxRuns: fields.maxRuns }),
 								...(fields.expiresAt === undefined ? {} : { expiresAt: fields.expiresAt }),
@@ -114,23 +117,7 @@ export default defineFacet((host) => {
 					return toState(row);
 				},
 				setEnabled: async ({ enabled }, ctx) => {
-					const now = epochNow();
-					const current = await store.one({ job: thing }, ctx);
-					if (current === null) throw invalid("args", "schedules: this job has no stored row");
-					const nextRunAt = enabled ? nextFor(current, now) : 0;
-					const row = await store.configure(
-						{
-							job: thing,
-							fields: enabled
-								? {
-										enabled: true,
-										status: nextRunAt > 0 ? ("scheduled" as const) : ("done" as const),
-										nextRunAt,
-									}
-								: { enabled: false },
-						},
-						ctx,
-					);
+					const row = await store.configure({ job: thing, fields: { now: epochNow(), enabled } }, ctx);
 					await wake(ctx);
 					return toState(row);
 				},
@@ -146,8 +133,12 @@ export default defineFacet((host) => {
 		making: async ({ thing, workspace, input }, ctx) => {
 			const now = epochNow();
 			const spec = resolveSchedule(input.schedule, now);
-			const expiresAt = input.expiresAt ?? 0;
-			if (expiresAt > 0 && expiresAt <= now) throw invalid("args", "schedules: the end time must be in the future");
+			const expiresAt = input.expiresAt ?? NO_TIME;
+			if (expiresAt > NO_TIME && expiresAt <= now) {
+				throw invalid("args", "schedules: the end time must be in the future", {
+					message: messages.message("badEndTime"),
+				});
+			}
 			await (await ctx.get(SchedulesStore, {})).create(
 				{
 					job: thing,
@@ -158,7 +149,7 @@ export default defineFacet((host) => {
 					maxRuns: input.maxRuns ?? 0,
 					expiresAt,
 					enabled: true,
-					nextRunAt: nextAfter(spec, now) ?? 0,
+					nextRunAt: nextAfter(spec, now) ?? NO_TIME,
 					status: "scheduled",
 				},
 				ctx,
@@ -172,10 +163,3 @@ export default defineFacet((host) => {
 		},
 	});
 });
-
-/** The next run an enabling recomputes from `row`'s schedule at `now` (0: none — a spent one-shot stays spent). */
-function nextFor(row: JobRow | null, now: number): number {
-	if (row === null) return 0;
-	if (row.schedule.kind === "once") return row.schedule.at > now ? row.schedule.at : 0;
-	return nextAfter(row.schedule, now) ?? 0;
-}

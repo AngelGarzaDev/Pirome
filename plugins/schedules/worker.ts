@@ -9,7 +9,9 @@ import {
 	bool,
 	defineFacet,
 	EpochMs,
+	epochOf,
 	int,
+	invalid,
 	lit,
 	obj,
 	opt,
@@ -42,26 +44,39 @@ const ToolSchedule = union([
 /** A tool schedule (see `ToolSchedule`). */
 type ToolSchedule = Static<typeof ToolSchedule>;
 
-/** A tool schedule as the kind stores it: the one-shot's ISO time parsed (a bad time is refused here). */
+/** An ISO time as stored epoch milliseconds (a bad time is refused here). */
+function parseTime(value: string): EpochMs {
+	const at = Date.parse(value);
+	if (Number.isNaN(at)) throw invalid("args", `schedules: not a time: ${value}`);
+	return epochOf(at);
+}
+
+/** An end time as the tools take it: epoch milliseconds, or an ISO time like a one-shot's. */
+function expiresAtTime(value: EpochMs | string): EpochMs {
+	return typeof value === "string" ? parseTime(value) : value;
+}
+
+/** A tool schedule as the kind stores it: the one-shot's ISO time parsed. */
 function toStored(schedule: ToolSchedule): ScheduleInput {
 	if (schedule.kind !== "once") return schedule;
-	const at = Date.parse(schedule.at);
-	if (Number.isNaN(at)) throw new Error(`schedules: not a time: ${schedule.at}`);
-	return { kind: "once", at: at as EpochMs };
+	return { kind: "once", at: parseTime(schedule.at) };
 }
 
 /** Where a job's id comes from, as the tools' descriptions say it. */
 const JOB_FROM = `\`job\` from ${agentTool(Workspace.name, "things")} or a make's answer`;
 
-const SCHEDULE_WORDS =
+/** How schedules and times are written, as the on-demand `api(kind)` text (`instructions`). */
+const INSTRUCTIONS =
 	'`schedule`: `{kind:"once", at:<ISO time>}`, `{kind:"every", everyMs:<ms>}` or ' +
 	'`{kind:"cron", expr:"0 9 * * *", tz?:<IANA zone>}` (5-field cron, or 6 with seconds first). ' +
-	"Translate “in 30 minutes” to a once at the ISO time 30 minutes from now, “every hour” to every 3600000.";
+	"Translate “in 30 minutes” to a once at the ISO time 30 minutes from now, “every hour” to every 3600000. " +
+	"`expiresAt` (the end time) takes epoch milliseconds or an ISO time, as a one-shot's `at` does.";
 
 export default defineFacet((_host, self) => {
 	thingTools(self, JobKind, {
 		description:
 			"Schedules: prompts that fire into the session the job lives in — once, every interval, or on a cron — even when nobody has the session open.",
+		instructions: INSTRUCTIONS,
 		tools: ({ here }) => [make(here), read(), configure(), setEnabled(), runNow(), history()],
 	});
 });
@@ -71,7 +86,7 @@ function make(here: SessionObjects["here"]) {
 	return defineTool({
 		name: "make",
 		description:
-			`Makes a scheduled prompt in your session, or in a place (${WORKSPACE_FROM}). ${SCHEDULE_WORDS} ` +
+			`Makes a scheduled prompt in your session, or in a place (${WORKSPACE_FROM}). ` +
 			"Answers `{ job }`, the job made. The prompt must stand alone: it runs unattended, in a later turn. " +
 			`${MAKER_NOTE}`,
 		parameters: obj({
@@ -81,10 +96,10 @@ function make(here: SessionObjects["here"]) {
 			schedule: ToolSchedule,
 			missed: opt(Missed),
 			maxRuns: opt(int({ min: 1, max: 100_000 })),
-			expiresAt: opt(EpochMs),
+			expiresAt: opt(union([EpochMs, str({ min: 1, max: 100 })])),
 		}),
 		structuredOutputSchema: obj({ job: JobId }),
-		execute: async ({ workspace, name, schedule, ...input }, _api, context) =>
+		execute: async ({ workspace, name, schedule, expiresAt, ...input }, _api, context) =>
 			answered({
 				job: await chord(
 					(ctx) =>
@@ -92,7 +107,14 @@ function make(here: SessionObjects["here"]) {
 							here,
 							workspace,
 							JobKind,
-							{ name, input: { ...input, schedule: toStored(schedule) } },
+							{
+								name,
+								input: {
+									...input,
+									schedule: toStored(schedule),
+									...(expiresAt === undefined ? {} : { expiresAt: expiresAtTime(expiresAt) }),
+								},
+							},
 							ctx,
 						),
 					context,
@@ -119,7 +141,7 @@ function configure() {
 	return defineTool({
 		name: "configure",
 		description:
-			`Changes the fields given on a job (${JOB_FROM}); the next run is recomputed from now. ${SCHEDULE_WORDS} ` +
+			`Changes the fields given on a job (${JOB_FROM}); the next run is recomputed from now. ` +
 			"Answers the job after. Fields left out keep theirs.",
 		parameters: obj({
 			job: JobId,
@@ -127,15 +149,19 @@ function configure() {
 			schedule: opt(ToolSchedule),
 			missed: opt(Missed),
 			maxRuns: opt(int({ min: 1, max: 100_000 })),
-			expiresAt: opt(EpochMs),
+			expiresAt: opt(union([EpochMs, str({ min: 1, max: 100 })])),
 		}),
 		structuredOutputSchema: JobState,
-		execute: async ({ job, schedule, ...fields }, _api, context) =>
+		execute: async ({ job, schedule, expiresAt, ...fields }, _api, context) =>
 			answered(
 				await chord(
 					async (ctx) =>
 						(await getThingWith(JobKind, job, "edit", ctx)).configure(
-							{ ...fields, ...(schedule === undefined ? {} : { schedule: toStored(schedule) }) },
+							{
+								...fields,
+								...(schedule === undefined ? {} : { schedule: toStored(schedule) }),
+								...(expiresAt === undefined ? {} : { expiresAt: expiresAtTime(expiresAt) }),
+							},
 							ctx,
 						),
 					context,

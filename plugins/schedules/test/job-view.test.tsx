@@ -81,3 +81,15 @@ it("shows no buttons with Read alone", async () => {
 	await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Run now" }) === null));
 	assert.deepEqual(page.errors, []);
 });
+
+it("reads a sub-minute interval in seconds, not 0m or 1m", async () => {
+	value.set({ ...value.value, schedule: { kind: "every", everyMs: 30_000, anchorAt: ids.epochMs(0) } });
+	await page.screen.findByText("every 30s");
+	assert.deepEqual(page.errors, []);
+});
+
+it("announces no next run while paused, even with one stored", async () => {
+	value.set({ ...value.value, enabled: false, nextRunAt: ids.epochMs(Date.now() + 60_000) });
+	await page.screen.findByText("No next run");
+	assert.deepEqual(page.errors, []);
+});
