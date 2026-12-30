@@ -183,6 +183,19 @@ it("refuses a call too long to show a person whole, asking nobody", async () => 
 	assert.equal(await inboxCount(), 0);
 });
 
+it("refuses a call nested too deeply to show a person whole, asking nobody", async () => {
+	const deep = { a: { b: { c: { d: { e: { f: { g: 1 } } } } } } };
+	const session = await sessionCalling("mcp__Dockhand__restart_container", {
+		environmentId: 3,
+		containerId: "media",
+		options: deep,
+	});
+	const view = await send(session);
+	assert.match(lastToolResult(view), /nested too deeply to show a person whole/);
+	assert.deepEqual(await executed(), []);
+	assert.equal(await inboxCount(), 0);
+});
+
 it("refuses an asked-about write once the owner declines, so it never executes", async () => {
 	const session = await sessionCalling("mcp__Dockhand__restart_container", { environmentId: 3, containerId: "media" });
 	const answered = send(session);
@@ -213,6 +226,20 @@ it("runs a parked write once the rules allow it, and withdraws the question it n
 	});
 	await answered;
 	assert.equal((await executed()).length, 1);
+	assert.equal(await inboxCount(), 0, "no one is asked about a call the rules decided");
+});
+
+it("refuses a parked write once the rules deny it, and withdraws the question", async () => {
+	const session = await sessionCalling("mcp__Dockhand__restart_container", { environmentId: 3, containerId: "media" });
+	const answered = send(session);
+	await asked();
+	await as(owner, async (ctx) => {
+		const edit = withTicks(await ctx.get(RulesKind.contract, { workspace: home, thing: rules }), "edit")!;
+		await edit.setRules({ rules: "deny restart_container\notherwise ask\n" }, ctx);
+	});
+	const view = await answered;
+	assert.deepEqual(await executed(), []);
+	assert.match(lastToolResult(view), /The Dockhand rules refuse this call/);
 	assert.equal(await inboxCount(), 0, "no one is asked about a call the rules decided");
 });
 
