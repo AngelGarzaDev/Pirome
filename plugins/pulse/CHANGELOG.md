@@ -2,6 +2,13 @@
 
 ### Fixed
 
+- Best-practices cleanup (Pi Roam 1.11.0): the finished-alert watcher now walks only the rail's open levels
+  (folded places are no longer held, sessions are not recursed into); the person's actionable requests are
+  read in full (paged, no 50-row cap); a toast's ten seconds no longer restart when the page re-renders, and
+  its shrink timer is cleared on unmount; alerts no enabled consumer can show are pruned instead of retained;
+  the waiting count leaves the tab title on unmount; a failed preference save shows under its row; and the
+  header-mark stamp no longer lights a mark in another list's item.
+
 - The blocked pulse no longer escapes its row: the annotation stamps only the blocked session's own rail
   line (never a shared container above it, which an idle blocked session — drawing no mark — once reached
   by climbing to any ancestor holding a mark, blinking every project folder and padlock in the rail), and

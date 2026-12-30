@@ -26,7 +26,7 @@
 		"croner": "^10.0.1"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-roam": "1.11.0"
+		"@earendil-works/pi-roam": "^1.11.0"
 	},
 	"scripts": {
 		"format": "biome check --write .",
@@ -34,5 +34,11 @@
 		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"plugins/*/test/*.test.ts\"",
 		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"plugins/*/test/*.test.tsx\"",
 		"verify": "npm run check && npm run test && npm run test:page"
+	},
+	"exports": {
+		"./plugins/dockhand-approvals/contract.ts": "./plugins/dockhand-approvals/contract.ts",
+		"./plugins/github/contract.ts": "./plugins/github/contract.ts",
+		"./plugins/hands-free/contract.ts": "./plugins/hands-free/contract.ts",
+		"./plugins/schedules/contract.ts": "./plugins/schedules/contract.ts"
 	}
 }

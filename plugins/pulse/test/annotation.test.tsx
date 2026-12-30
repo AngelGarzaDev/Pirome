@@ -4,7 +4,8 @@
 // for any mark, escaping the row and pulsing every project folder and padlock in the rail.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { annotateBlockedRows } from "../web.tsx";
 
@@ -136,11 +137,19 @@ it("also stamps the marks when the blocked session is on screen", async () => {
 			<span data-session-mark="working" role="img">
 				<span>header comet</span>
 			</span>
+			<ul>
+				<li>
+					<span data-session-mark="working" role="img">
+						<span>plain list mark</span>
+					</span>
+				</li>
+			</ul>
 		</>,
 	);
 	await page.screen.findByText("header comet");
+	await page.screen.findByText("plain list mark");
 
-	annotateBlockedRows(new Set(["other"]), "other" as SessionId);
+	annotateBlockedRows(new Set(["other"]), ids.workspace("other"));
 	const line = stampedLine();
 	const stamp = line.classList[0]!;
 	// Its rail line, its rail mark and the header mark — and no other row's line or rail mark.
@@ -155,5 +164,8 @@ it("also stamps the marks when the blocked session is on screen", async () => {
 		true,
 		"another session's rail mark stays unstamped",
 	);
+	// A mark in some other list's plain item is neither the header mark nor the focused row's: unstamped.
+	const plain = await page.screen.findByText("plain list mark");
+	assert.equal(plain.closest("[data-session-mark]")?.classList.contains(stamp), false);
 	assert.deepEqual(page.errors, []);
 });

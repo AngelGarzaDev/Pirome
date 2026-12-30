@@ -1,5 +1,6 @@
 // The plugin's texts people read: its preference rows in Your settings, its toasts' and marks' words.
 
+import { formatNumber } from "@earendil-works/pi-roam/v1";
 import { pulsePlugin } from "./plugin.ts";
 
 export const messages = pulsePlugin.messages({
@@ -17,11 +18,8 @@ export const messages = pulsePlugin.messages({
 			"Also notify through the browser while this tab is hidden or unfocused. Turning this on asks the browser's permission.",
 		blockedTitle: (place: string) => `${place} is waiting on you`,
 		finishedTitle: (place: string) => `${place} finished`,
-		blockedDetail: (why: string) => why,
+		waitingTitle: (count: number, title: string) => `(${formatNumber(count)}) ${title}`,
 		open: "Open",
 		close: "Close",
-		markWaiting: "Waiting on you",
-		notificationBlocked: (place: string) => `${place} is waiting on you`,
-		notificationFinished: (place: string) => `${place} finished`,
 	},
 });

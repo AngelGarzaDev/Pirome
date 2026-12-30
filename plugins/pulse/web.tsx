@@ -3,11 +3,20 @@
 // unfocused — and its rows in Your settings. The rail pulse itself is rail.tsx's; both read alerts.ts.
 
 import { Notice } from "@earendil-works/elanor-react";
-import { type Context, defineFacet, RequestInbox, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import {
+	type Context,
+	defineFacet,
+	type RequestId,
+	RequestInbox,
+	reportError,
+	Translations,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import {
 	Components,
 	componentOf,
 	createPortal,
+	ErrorLine,
 	pageHold,
 	SwitchRow,
 	useAction,
@@ -19,10 +28,10 @@ import {
 import { useRoute } from "@earendil-works/pi-roam/v1/web/kit";
 import { type PreferenceControlProps, preferenceView, usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useRef, useState } from "react";
-import { applyBlocked, dismissPulse, focusedSession, type PulseEvent, usePulse } from "./alerts.ts";
-import { BlockedPref, BrowserPref, FinishedPref, ToastsPref } from "./contract.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { applyBlocked, dismissPulse, focusedSession, type PulseEvent, prunePulse, usePulse } from "./alerts.ts";
 import { messages } from "./messages.ts";
+import { BlockedPref, BrowserPref, FinishedPref, ToastsPref } from "./own.ts";
 import styles from "./pulse.module.css";
 import { contributeRail, PulseSessionMark } from "./rail.tsx";
 
@@ -54,6 +63,8 @@ function PulseHold() {
 	const me = useMe();
 	const person = me?.kind === "person" ? me.person : undefined;
 	const [blockedPref] = usePreference(BlockedPref);
+	const [finishedPref] = usePreference(FinishedPref);
+	const [toastsPref] = usePreference(ToastsPref);
 	const [browserPref] = usePreference(BrowserPref);
 	const state = usePulse();
 	const hold = useHeld(RequestInbox, person === undefined ? undefined : {}, ["revision"]);
@@ -63,22 +74,36 @@ function PulseHold() {
 	const notified = useRef<Set<string>>(new Set());
 	const { t } = useMessages(messages);
 
-	// Each revision of the person's actionable requests: refresh who is blocked, alert on arrivals.
+	// Each revision of the person's actionable requests: refresh who is blocked, alert on arrivals. The read
+	// pages until the inbox is whole (no hidden cap): past one page, truncation would hide blocked sessions.
 	useEffect(() => {
 		if (held === undefined || revision === undefined) return;
 		let live = true;
-		void overlap((ctx) => held.plain.actionablePage({ limit: 50 }, ctx)).then((reply) => {
-			if (!live || reply.kind !== "done") return;
-			applyBlocked(
-				reply.value.rows.map((row) => ({
-					request: row.request,
-					workspace: row.workspace as SessionId,
-					place: row.place,
-					why: row.why,
-				})),
-				Date.now(),
-			);
-		});
+		void (async () => {
+			const rows: { request: RequestId; workspace: WorkspaceId; place: string; why: string }[] = [];
+			let after: RequestId | undefined;
+			for (;;) {
+				const reply = await overlap((ctx) =>
+					held.plain.actionablePage(after === undefined ? { limit: 100 } : { limit: 100, after }, ctx),
+				);
+				if (!live) return;
+				if (reply.kind !== "done") {
+					reportError("pulse: actionable requests", reply.error);
+					return;
+				}
+				rows.push(
+					...reply.value.rows.map((row) => ({
+						request: row.request,
+						workspace: row.workspace,
+						place: row.place,
+						why: row.why,
+					})),
+				);
+				after = reply.value.next;
+				if (after === undefined) break;
+			}
+			if (live) applyBlocked(rows, Date.now());
+		})();
 		return () => {
 			live = false;
 		};
@@ -95,20 +120,29 @@ function PulseHold() {
 			if (!document.hidden && document.hasFocus()) continue;
 			try {
 				const note = new Notification(
-					event.kind === "blocked"
-						? t("notificationBlocked", event.place)
-						: t("notificationFinished", event.place),
+					event.kind === "blocked" ? t("blockedTitle", event.place) : t("finishedTitle", event.place),
 					{ body: event.detail, tag: `pirome.pulse:${event.id}` },
 				);
 				note.onclick = () => {
 					window.focus();
 					links.open({ kind: "workspace", workspace: event.session });
 				};
-			} catch {
+			} catch (failure) {
 				// No notification surface here (insecure context, an odd browser): the toast and the pulse still say it.
+				reportError("pulse: browser notification", failure);
 			}
 		}
 	}, [events, browserPref, t, links, focused]);
+
+	// Alerts no enabled consumer can still show are dropped (after the notification pass above read them), and
+	// notified ids go with their event, so retained state stays bounded while its consumers are off.
+	useEffect(() => {
+		prunePulse({ blocked: blockedPref, finished: finishedPref, toasts: toastsPref, browser: browserPref });
+		const live = new Set(events.map((event) => event.id));
+		for (const id of notified.current) {
+			if (!live.has(id)) notified.current.delete(id);
+		}
+	}, [events, blockedPref, finishedPref, toastsPref, browserPref]);
 
 	useWaitingTitle(blockedPref ? state.blocked.size : 0);
 	useBlockedAnnotation(blockedPref, state.blocked, focused);
@@ -135,7 +169,7 @@ function clearPulseAnnotation(): void {
  * annotating the row element the rail already stamps with `data-coding-row` is the contained fallback. A
  * mutation observer reapplies it as rows mount and unmount; class changes alone never retrigger it.
  */
-function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>, focused: SessionId | undefined): void {
+function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<WorkspaceId>, focused: WorkspaceId | undefined): void {
 	const key = [...blocked].sort().join(",");
 	useEffect(() => {
 		if (!on) {
@@ -152,7 +186,14 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>, focu
 			if (frame === 0) frame = requestAnimationFrame(apply);
 		};
 		schedule();
-		const observer = new MutationObserver(schedule);
+		// Only the rail and the session header's title mark carry rows to stamp: a mutation anywhere else
+		// (streaming transcript above all) must not cost a whole-document pass per frame.
+		const inZone = (node: Node): boolean =>
+			node instanceof Element &&
+			(node.closest("[data-coding-rail]") !== null || node.closest("[data-coding-title-mark]") !== null);
+		const observer = new MutationObserver((records) => {
+			if (records.some((record) => inZone(record.target) || [...record.addedNodes].some(inZone))) schedule();
+		});
 		observer.observe(document.body, { childList: true, subtree: true });
 		return () => {
 			observer.disconnect();
@@ -167,7 +208,7 @@ function useBlockedAnnotation(on: boolean, blocked: ReadonlySet<SessionId>, focu
  * session's own rail-row line, and — while the blocked session is the one on screen — its own status marks
  * (its rail row's and its header's, never another session's rail mark).
  */
-export function annotateBlockedRows(ids: ReadonlySet<string>, focused: SessionId | undefined): void {
+export function annotateBlockedRows(ids: ReadonlySet<string>, focused: WorkspaceId | undefined): void {
 	clearPulseAnnotation();
 	for (const id of ids) {
 		const link = document.querySelector(`[data-coding-row="${id}"]`);
@@ -175,11 +216,12 @@ export function annotateBlockedRows(ids: ReadonlySet<string>, focused: SessionId
 	}
 	if (focused !== undefined && ids.has(focused)) {
 		for (const el of document.querySelectorAll("[data-session-mark]")) {
-			// A rail mark belongs to its row's item; a header mark stands outside every item.
+			// A rail mark belongs to its row's item; a header mark stands outside every item. A mark inside
+			// some other list's item (no coding item of its own) is neither: it stays unstamped.
 			const item = el.closest("li");
 			const owner =
 				item?.getAttribute("data-coding-item") ?? item?.getAttribute("data-coding-pinned-item") ?? undefined;
-			if (owner === undefined || owner === focused) el.classList.add(PULSE_CLASS);
+			if (item === null || owner === focused) el.classList.add(PULSE_CLASS);
 		}
 	}
 }
@@ -208,8 +250,13 @@ function rowLineOf(link: Element): Element | null {
 	return el;
 }
 
-/** While the tab is hidden with sessions blocked on the person, its title carries the count; restored when it clears or shows. */
-function useWaitingTitle(count: number): void {
+/**
+ * While the tab is hidden with sessions blocked on the person, its title carries the count (the catalog's
+ * `waitingTitle`, so the number reads in the reader's language); restored when it clears, shows, or this
+ * unmounts. Exported for its page test.
+ */
+export function useWaitingTitle(count: number): void {
+	const { t } = useMessages(messages);
 	const [hidden, setHidden] = useState(() => document.hidden);
 	const original = useRef<string | undefined>(undefined);
 	useEffect(() => {
@@ -220,12 +267,19 @@ function useWaitingTitle(count: number): void {
 	useEffect(() => {
 		if (count > 0 && hidden) {
 			if (original.current === undefined) original.current = document.title;
-			document.title = `(${count}) ${original.current.replace(/^\(\d+\) /, "")}`;
+			document.title = t("waitingTitle", count, original.current);
 		} else if (original.current !== undefined) {
 			document.title = original.current;
 			original.current = undefined;
 		}
-	}, [count, hidden]);
+	}, [count, hidden, t]);
+	// Unmounting while prefixed (plugin off, an apply's remount gap) leaves no count in the title.
+	useEffect(
+		() => () => {
+			if (original.current !== undefined) document.title = original.current;
+		},
+		[],
+	);
 }
 
 /** How long a toast stays before it shrinks away. */
@@ -241,7 +295,8 @@ const SHRINK_MS = 450;
  * filtered, so it cannot surface later when they navigate away. The Inbox and the rail pulse still say
  * it needs them.
  */
-function Toasts() {
+/** The toasts host (exported for its page test). */
+export function Toasts() {
 	const [blockedPref] = usePreference(BlockedPref);
 	const [finishedPref] = usePreference(FinishedPref);
 	const [toastsPref] = usePreference(ToastsPref);
@@ -249,25 +304,51 @@ function Toasts() {
 	const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
 	const focused = focusedSession(useRoute());
 	const events = state.events;
+	const shrinkTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	useEffect(() => {
 		if (focused === undefined) return;
 		for (const event of events) {
 			if (event.session === focused) dismissPulse(event.id);
 		}
 	}, [events, focused]);
+	// A dismissed toast leaves `leaving` with its event, so the set cannot grow past the live alerts.
+	useEffect(() => {
+		setLeaving((now) => {
+			const live = new Set(events.map((event) => event.id));
+			const kept = new Set([...now].filter((id) => live.has(id)));
+			return kept.size === now.size ? now : kept;
+		});
+	}, [events]);
+	// Shrink timers die with this host: nothing dismisses after an unmount.
+	useEffect(
+		() => () => {
+			for (const timer of shrinkTimers.current.values()) clearTimeout(timer);
+			shrinkTimers.current.clear();
+		},
+		[],
+	);
+	// Stable across renders (one callback, the id as its argument): a re-render never restarts a toast's
+	// shown timer, which keys on this identity.
+	const leave = useCallback((id: string) => {
+		setLeaving((now) => (now.has(id) ? now : new Set(now).add(id)));
+		if (shrinkTimers.current.has(id)) return;
+		shrinkTimers.current.set(
+			id,
+			setTimeout(() => {
+				shrinkTimers.current.delete(id);
+				dismissPulse(id);
+			}, SHRINK_MS + 40),
+		);
+	}, []);
 	if (!toastsPref) return null;
 	const shown = events
 		.filter((event) => (event.kind === "blocked" ? blockedPref : finishedPref) && event.session !== focused)
 		.slice(-3);
 	if (shown.length === 0) return null;
-	const leave = (id: string) => {
-		setLeaving((now) => (now.has(id) ? now : new Set(now).add(id)));
-		setTimeout(() => dismissPulse(id), SHRINK_MS + 40);
-	};
 	return createPortal(
 		<div className={styles.notices} data-pulse-notices="">
 			{shown.map((event) => (
-				<Toast event={event} key={event.id} leaving={leaving.has(event.id)} onLeave={() => leave(event.id)} />
+				<Toast event={event} key={event.id} leaving={leaving.has(event.id)} onLeave={leave} />
 			))}
 		</div>,
 		document.body,
@@ -282,29 +363,28 @@ function Toast({
 }: {
 	readonly event: PulseEvent;
 	readonly leaving: boolean;
-	readonly onLeave: () => void;
+	readonly onLeave: (id: string) => void;
 }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
+	const leave = useCallback(() => onLeave(event.id), [event.id, onLeave]);
 	useEffect(() => {
-		const timer = setTimeout(onLeave, SHOWN_MS);
+		const timer = setTimeout(leave, SHOWN_MS);
 		return () => clearTimeout(timer);
-	}, [onLeave]);
+	}, [leave]);
 	return (
 		<Notice.Root
 			className={`${styles.notice}${leaving ? ` ${styles.leaving}` : ""}`}
 			data-pulse-notice={event.id}
 			live
-			onClose={onLeave}
+			onClose={leave}
 			semantic={event.kind === "blocked" ? "warning" : "information"}
 		>
 			<Notice.Icon />
 			<Notice.Title>
 				{event.kind === "blocked" ? t("blockedTitle", event.place) : t("finishedTitle", event.place)}
 			</Notice.Title>
-			{event.detail !== undefined ? (
-				<Notice.Detail className={styles.detail}>{t("blockedDetail", event.detail)}</Notice.Detail>
-			) : null}
+			{event.detail !== undefined ? <Notice.Detail className={styles.detail}>{event.detail}</Notice.Detail> : null}
 			<Notice.Actions>
 				<Notice.Action
 					onClick={() => {
@@ -319,14 +399,14 @@ function Toast({
 				aria-label={t("close")}
 				onClick={(click) => {
 					click.preventDefault();
-					onLeave();
+					leave();
 				}}
 			/>
 		</Notice.Root>
 	);
 }
 
-/** A preference's switch row, saved at once. */
+/** A preference's switch row, saved at once; a refused save shows under the row (the preferences kit's pattern). */
 function prefRow(
 	props: PreferenceControlProps,
 	value: boolean,
@@ -335,51 +415,70 @@ function prefRow(
 ) {
 	const action = useAction();
 	return (
-		<SwitchRow
-			checked={value}
-			data={{ "data-pulse-pref": key }}
-			description={props.description}
-			label={props.label}
-			onChange={(on) => void action.run((ctx) => set(on, ctx))}
-		/>
+		<>
+			<SwitchRow
+				checked={value}
+				data={{ "data-pulse-pref": key }}
+				description={props.description}
+				label={props.label}
+				onChange={(on) => void action.run((ctx) => set(on, ctx))}
+			/>
+			{action.error === undefined ? null : (
+				<li>
+					<ErrorLine text={action.error} />
+				</li>
+			)}
+		</>
 	);
 }
 
-function BlockedRow(props: PreferenceControlProps) {
+/** The blocked-sessions switch row (exported for its page test). */
+export function BlockedRow(props: PreferenceControlProps) {
 	const [value, set] = usePreference(BlockedPref);
 	return prefRow(props, value, set, "blocked");
 }
 
-function FinishedRow(props: PreferenceControlProps) {
+/** The finished-sessions switch row (exported for its page test). */
+export function FinishedRow(props: PreferenceControlProps) {
 	const [value, set] = usePreference(FinishedPref);
 	return prefRow(props, value, set, "finished");
 }
 
-function ToastsRow(props: PreferenceControlProps) {
+/** The toasts switch row (exported for its page test). */
+export function ToastsRow(props: PreferenceControlProps) {
 	const [value, set] = usePreference(ToastsPref);
 	return prefRow(props, value, set, "toasts");
 }
 
 /** The browser-notifications switch: turning it on asks the browser's permission in the press (a gesture, as browsers require); refused or dismissed leaves it off. */
-function BrowserRow(props: PreferenceControlProps) {
+export function BrowserRow(props: PreferenceControlProps) {
 	const [value, set] = usePreference(BrowserPref);
 	const action = useAction();
 	return (
-		<SwitchRow
-			checked={value}
-			data={{ "data-pulse-pref": "browser" }}
-			description={props.description}
-			label={props.label}
-			onChange={(on) => {
-				if (!on) {
-					void action.run((ctx) => set(false, ctx));
-					return;
-				}
-				if (typeof Notification === "undefined") return;
-				void Notification.requestPermission().then((permission) => {
-					if (permission === "granted") void action.run((ctx) => set(true, ctx));
-				});
-			}}
-		/>
+		<>
+			<SwitchRow
+				checked={value}
+				data={{ "data-pulse-pref": "browser" }}
+				description={props.description}
+				label={props.label}
+				onChange={(on) => {
+					if (!on) {
+						void action.run((ctx) => set(false, ctx));
+						return;
+					}
+					if (typeof Notification === "undefined") return;
+					void Promise.resolve(Notification.requestPermission())
+						.then((permission) => {
+							if (permission === "granted") void action.run((ctx) => set(true, ctx));
+						})
+						.catch((failure) => reportError("pulse: browser notification permission", failure));
+				}}
+			/>
+			{action.error === undefined ? null : (
+				<li>
+					<ErrorLine text={action.error} />
+				</li>
+			)}
+		</>
 	);
 }

@@ -5,8 +5,12 @@
 // sanctioned hook can pulse the icon itself — annotating the row element is the contained fallback.
 
 import { Tooltip } from "@earendil-works/elanor-react";
-import type { FacetSelf, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { type SessionSummary, messages as sessionsMessages } from "@earendil-works/pi-roam/v1/sessions";
+import type { FacetSelf, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	type SessionSummary,
+	SessionWorkspace,
+	messages as sessionsMessages,
+} from "@earendil-works/pi-roam/v1/sessions";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
 	CodingRailSections,
@@ -17,9 +21,9 @@ import {
 } from "@earendil-works/pi-roam/v1/web/coding";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { markOf, type SessionMarkProps } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyFinished, finishedEvents, type Seen, type SeenRow } from "./alerts.ts";
-import { FinishedPref } from "./contract.ts";
+import { FinishedPref } from "./own.ts";
 import { pulsePlugin } from "./plugin.ts";
 import styles from "./pulse.module.css";
 
@@ -86,16 +90,20 @@ export function PulseSessionMark({ status, reason }: SessionMarkProps) {
 	}
 }
 
-/** The invisible watcher section: walks the rail's open levels diffing session rows for runs that finished unseen. */
+/**
+ * The invisible watcher section: walks the rail's open levels diffing session rows for runs that finished
+ * unseen — the coding rail's own discipline (`Below`/`OpenLevel` in its rail-sections): a level is watched
+ * only while it stands open, inert places always, a session's own things never (they hold no sessions).
+ */
 export function PulseSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	const answer = model.source.useLevel(root, model.rootPath);
 	return <LevelWatch answer={answer} model={model} />;
 }
 
-/** One level's rows diffed, its places watched below (each a null-rendering watcher of its own level). */
+/** One level's rows diffed, its open places watched below (each a null-rendering watcher of its own level). */
 function LevelWatch({ answer, model }: { readonly answer: LevelAnswer<HeldLevel>; readonly model: RailModel }) {
 	const [finishedPref] = usePreference(FinishedPref);
-	const seen = useRef<Map<SessionId, Seen>>(new Map());
+	const seen = useRef<Map<WorkspaceId, Seen>>(new Map());
 	const ready = answer.kind === "ready" ? answer.value : undefined;
 	const rows = ready === undefined ? undefined : model.level(ready);
 	useEffect(() => {
@@ -103,10 +111,12 @@ function LevelWatch({ answer, model }: { readonly answer: LevelAnswer<HeldLevel>
 		const seenRows: SeenRow[] = [];
 		for (const row of [...rows.sessions, ...rows.places]) {
 			if (row.kind !== "workspace" || row.presence.kind !== "present") continue;
+			// Cast: the things layer checks a session's summary against its kind's in use, `SessionSummary`
+			// (the coding rail's own reading, `preholdSession`).
 			const summary = row.presence.summary as SessionSummary | null;
 			if (summary === null) continue;
 			seenRows.push({
-				session: row.workspace as SessionId,
+				session: row.workspace,
 				place: row.name,
 				status: markOf(row.presence),
 				answeredAt: summary.answeredAt,
@@ -120,7 +130,10 @@ function LevelWatch({ answer, model }: { readonly answer: LevelAnswer<HeldLevel>
 	return (
 		<>
 			{[...rows.sessions, ...rows.places]
-				.filter((row) => row.kind === "workspace" && row.presence.kind === "present")
+				.filter(
+					(row): row is RailRow & { readonly kind: "workspace" } =>
+						row.kind === "workspace" && row.presence.kind === "present",
+				)
 				.map((row) => (
 					<PlaceWatch key={row.workspace} model={model} row={row} />
 				))}
@@ -128,8 +141,69 @@ function LevelWatch({ answer, model }: { readonly answer: LevelAnswer<HeldLevel>
 	);
 }
 
-/** One place row's open level, watched likewise (its own component, so its hook is its own). */
-function PlaceWatch({ row, model }: { readonly row: RailRow; readonly model: RailModel }) {
-	const answer = model.source.useRowLevel(row.workspace, row.path);
-	return <LevelWatch answer={answer} model={model} />;
+/**
+ * What shows below a place row: its level, watched while open — nothing while folded, and nothing below a
+ * session (a session's children are its things, which hold no sessions to diff). Mirrors coding's `Below`.
+ */
+function PlaceWatch({
+	row,
+	model,
+}: {
+	readonly row: RailRow & { readonly kind: "workspace" };
+	readonly model: RailModel;
+}) {
+	const opening = model.state.useOpening(row.workspace);
+	if (row.presence.kind === "inert") return <OwnWatch model={model} row={row} />;
+	if (row.workspaceKind === SessionWorkspace.name || !model.folds(row) || opening === "folded") return null;
+	return <OpenWatch model={model} opening={opening} row={row} />;
+}
+
+/** An inert place's level: no row holds it, so its children are read with `useLevel` (coding's `OwnLevel`). */
+function OwnWatch({
+	row,
+	model,
+}: {
+	readonly row: RailRow & { readonly kind: "workspace" };
+	readonly model: RailModel;
+}) {
+	return <LevelWatch answer={model.source.useLevel(row.workspace, row.path)} model={model} />;
+}
+
+/**
+ * An open present place's level, watched with the reader that opened it (pinned at mount, as coding's
+ * `OpenLevel`): a level the address's path opened reads its children at once; one the person opened watches.
+ */
+function OpenWatch({
+	opening,
+	row,
+	model,
+}: {
+	readonly opening: "path" | "person";
+	readonly row: RailRow & { readonly kind: "workspace" };
+	readonly model: RailModel;
+}) {
+	const [openedBy] = useState(opening);
+	return openedBy === "path" ? <PathWatch model={model} row={row} /> : <RowWatch model={model} row={row} />;
+}
+
+/** An open present place the person opened: its children watched while it is open (coding's `RowLevel`). */
+function RowWatch({
+	row,
+	model,
+}: {
+	readonly row: RailRow & { readonly kind: "workspace" };
+	readonly model: RailModel;
+}) {
+	return <LevelWatch answer={model.source.useRowLevel(row.workspace, row.path)} model={model} />;
+}
+
+/** An open present place the address's path opened: its children read, so its first answer carries them (coding's `PathLevel`). */
+function PathWatch({
+	row,
+	model,
+}: {
+	readonly row: RailRow & { readonly kind: "workspace" };
+	readonly model: RailModel;
+}) {
+	return <LevelWatch answer={model.source.usePathLevel(row.workspace, row.path)} model={model} />;
 }

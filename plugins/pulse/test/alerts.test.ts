@@ -1,13 +1,25 @@
 // Pulse's alert diffing: the inbox seed stays silent, arrivals alert once, answers clear silently, and a
-// working session that finishes unseen alerts exactly when its answer lands.
+// working session that finishes unseen alerts exactly when its answer lands. Retained alerts prune when no
+// enabled consumer can show them, and a session absent from its level is forgotten by the finished diff.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { applyBlocked, dismissPulse, finishedEvents, focusedSession, pulseState, type SeenRow } from "../alerts.ts";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import {
+	applyBlocked,
+	dismissPulse,
+	finishedEvents,
+	focusedSession,
+	prunePulse,
+	pulseState,
+	retainedEvents,
+	type SeenRow,
+} from "../alerts.ts";
 
-const s1 = "s1" as SessionId;
-const s2 = "s2" as SessionId;
-const row = (request: string, workspace: SessionId, place: string, why = "Which deploy?") => ({
+const s1 = ids.workspace("s1");
+const s2 = ids.workspace("s2");
+const row = (request: string, workspace: WorkspaceId, place: string, why = "Which deploy?") => ({
 	request,
 	workspace,
 	place,
@@ -34,8 +46,27 @@ it("seeds silently, alerts on arrivals once, and clears on answer", () => {
 	assert.equal(pulseState().events.length, 0);
 });
 
+it("prunes alerts no enabled consumer can show, and keeps the rest", () => {
+	const off = { blocked: false, finished: false, toasts: false, browser: false };
+	const toastsOn = { ...off, toasts: true, blocked: true };
+	const [event] = applyBlocked([row("r2", s2, "Beta"), row("r3", s1, "Alpha")], 500);
+	assert.ok(event !== undefined);
+	// Toasts on with blocked on: the blocked alert is retained.
+	assert.equal(retainedEvents(pulseState().events, toastsOn).length, 1);
+	prunePulse(toastsOn);
+	assert.equal(pulseState().events.length, 1);
+	// Every consumer off: nothing can show it, so it is dropped rather than retained growing.
+	prunePulse(off);
+	assert.equal(pulseState().events.length, 0);
+	// Browser notifications alone keep an alert (they ignore the kind prefs, as before).
+	applyBlocked([row("r2", s2, "Beta"), row("r4", s1, "Alpha")], 600);
+	prunePulse({ ...off, browser: true });
+	assert.equal(pulseState().events.length, 1);
+	dismissPulse(pulseState().events[0]!.id);
+});
+
 it("names the focused session from a workspace route, and no chat elsewhere", () => {
-	const root = "root" as SessionId;
+	const root = ids.workspace("root");
 	// A session's canonical address carries every ancestor id before it (`/w/<root>/…/<session>`): the
 	// route's target workspace is the session, not the first segment.
 	assert.equal(
@@ -43,7 +74,7 @@ it("names the focused session from a workspace route, and no chat elsewhere", ()
 			kind: "target",
 			path: [root, s1],
 			target: { kind: "workspace", workspace: s1 },
-			face: { kind: "app", app: "pi.coding" as never },
+			face: { kind: "app", app: CodingApp },
 			piece: [],
 			stray: false,
 		}),
@@ -68,7 +99,7 @@ it("names the focused session from a workspace route, and no chat elsewhere", ()
 		focusedSession({
 			kind: "target",
 			path: [root, s1],
-			target: { kind: "thing", workspace: s1, thing: "doc1" as never },
+			target: { kind: "thing", workspace: s1, thing: ids.thing("doc1") },
 			face: { kind: "none" },
 			piece: [],
 			stray: false,
@@ -109,4 +140,20 @@ it("alerts a working session that finishes with a newer answer, once", () => {
 	// A failure is not a finish.
 	const failing = finishedEvents(again.next, [at("working", 30)], 600);
 	assert.equal(finishedEvents(failing.next, [at("failed", 40)], 700).events.length, 0);
+});
+
+it("forgets a session absent from the level, so its unseen finish never alerts on return", () => {
+	const at = (session: WorkspaceId, status: string, answeredAt: number): SeenRow => ({
+		session,
+		place: "Alpha",
+		status,
+		answeredAt,
+	});
+	const working = finishedEvents(new Map(), [at(s1, "working", 10)], 100);
+	// The session leaves the open level: the next map no longer holds it.
+	const away = finishedEvents(working.next, [at(s2, "idle", 5)], 200);
+	assert.equal(away.next.has(s1), false);
+	// It returns idle with a newer answer: first sight again, silent.
+	const back = finishedEvents(away.next, [at(s1, "idle", 20)], 300);
+	assert.equal(back.events.length, 0);
 });
