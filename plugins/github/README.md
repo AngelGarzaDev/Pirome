@@ -15,13 +15,18 @@ pieces: the vault, Auth's sign-in flows, kind ticks in place of grant files, and
   **Settings** (Configure) edits the repositories and tests the token against GitHub; **Sign in again**
   (Sign in) replaces it. Ticks: Read (state), Configure, Sign in, Use (the agent tools).
 - **Agent tools** (behind code mode, `pirome__github__credential__*`), each opening the credential with Use:
-  `readRepo`, `listIssues`, `open` (issue or pull request), `close`, `merge`, `proposePush`, `push`. A tool
-  names the credential and a repository it serves; an unpaired repository is refused, naming the fix.
+  `read-repo`, `list-issues`, `open` (issue or pull request), `close`, `merge`, `propose-push`, `push` — the
+  camelCase kind methods (`readRepo`, `proposePush`, …) are what the server calls them; agents meet the
+  kebab-case tool names. A tool names the credential and a repository it serves; an unpaired repository is
+  refused, naming the fix.
 - **The push flow**: the agent commits, makes a bundle with its own bash (`git bundle create`, no credential
   involved), and proposes it. The server imports the bundle into a bare mirror, checks it whole (only that
   branch, only `main` or `agent/<name>-<task>`, fast-forward only), and lists what it would send. The `push`
   tool's gate raises a request a person answers with those exact commits and files; only then does the server
   push, the token traveling in the environment (`GIT_CONFIG_*` extraheader) to github.com over https alone.
+  The approval form's buttons grow while hands-free mode is on in that browser (`pirome.hands-free`'s toggle,
+  remembered under its storage key): a large tap target for voice-driven use, but still a tap — never a voice
+  answer — so the consent stays physical.
   A first push of a new branch is scoped at its merge-base with the repository's default branch, so the card
   lists only what the branch adds; a branch sharing no history with the default branch is refused rather than
   listed whole against the empty tree.

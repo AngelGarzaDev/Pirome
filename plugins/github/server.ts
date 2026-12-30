@@ -19,7 +19,7 @@ import {
 	opt,
 	PersonId,
 	type PiRoamPrincipal,
-	type PluginError,
+	query,
 	type Static,
 	str,
 	uuidv7,
@@ -44,9 +44,9 @@ import {
 } from "./contract.ts";
 import { githubJson, githubTry, verifyToken } from "./github-api.ts";
 import { messages } from "./messages.ts";
-import { GITHUB_FLOW, type GithubRepo, normalizeRepo, repoKeysOf } from "./own.ts";
+import { GITHUB_FLOW, type GithubRepo, isPushBranch, normalizeRepo, repoKeysOf } from "./own.ts";
 import { githubPlugin } from "./plugin.ts";
-import { dropProposal, type KeptProposal, proposePush, pushProposal } from "./push.ts";
+import { dropProposal, type KeptProposal, proposePush, pushProposal, sweepStaleProposals } from "./push.ts";
 import { credentialFlow } from "./sign-in-flow.ts";
 
 /** Each credential's stored secret: its vault token and its token's GitHub login. The value itself never rests here. */
@@ -71,9 +71,11 @@ const Login = githubPlugin.thingValue(CredentialKind, "login", { version: 1, sch
 /** Whether a token is stored. */
 const HasToken = githubPlugin.thingValue(CredentialKind, "has-token", { version: 1, schema: bool(), empty: false });
 
-/** A refusal a person can act on, in this plugin's words. */
-function refusal(text: string): PluginError {
-	return invalid("args", `github: ${text}`);
+/** The refusal for a proposal that is gone, expired, or another credential's. */
+function proposalGone(): ReturnType<typeof invalid> {
+	return invalid("args", "github: That proposal is gone or has expired. Propose the push again.", {
+		message: messages.message("proposalGone"),
+	});
 }
 
 /** Who makes or signs in again: a person (a credential is a person's decision), by their id. */
@@ -186,6 +188,22 @@ export default defineFacet((host, self) => {
 		// pushing again starts from a fresh bundle.
 		const proposals = new Map<string, KeptProposal & { readonly thing: CredentialId }>();
 
+		// At serve-open every credential's vault holds only the secret its row names (one a cancelled
+		// sign-in meanwhile put goes too), and proposal dirs from an earlier generation older than the
+		// proposal window are removed (a restart drops the in-memory map, not the dirs).
+		const secretsHandle = storeSelf.get(Secrets, {});
+		storeSelf.open(
+			async (context) => {
+				const ctx = context as Ctx<PiRoamPrincipal>;
+				for await (const row of credentials.rows(query(Credentials), context)) {
+					if (row.token !== "") await secretsHandle.keepOnly({ thing: row.credential, tokens: [row.token] }, ctx);
+					else await secretsHandle.keepOnly({ thing: row.credential }, ctx);
+				}
+				await sweepStaleProposals();
+			},
+			() => {},
+		);
+
 		const sweep = async () => {
 			const now = Date.now();
 			for (const [id, kept] of proposals) {
@@ -198,10 +216,14 @@ export default defineFacet((host, self) => {
 		const rowOf = (thing: CredentialId, ctx: Ctx<PiRoamPrincipal>) =>
 			storeSelf.tx((tx) => tx.get(credentials, { credential: thing }), ctx);
 
-		/** The stored token's value, handed to `run` for that call alone (and zeroed after, by the vault). */
+		/**
+		 * The stored token's value, decoded for `run` alone and dropped with the call (the vault zeroes its
+		 * own stored bytes; the decoded string here is per-call only). `run` also gets the call's abort
+		 * signal, so a cancelled call stops its GitHub request.
+		 */
 		async function withToken<T>(
 			thing: CredentialId,
-			run: (token: string) => Promise<T>,
+			run: (token: string, signal: AbortSignal | undefined) => Promise<T>,
 			ctx: Ctx<PiRoamPrincipal>,
 		): Promise<T> {
 			const doc = await rowOf(thing, ctx);
@@ -216,8 +238,10 @@ export default defineFacet((host, self) => {
 					async (bytes) => {
 						const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 						if (typeof value !== "string" || value === "")
-							throw refusal("The stored token could not be read. Sign in again.");
-						return run(value);
+							throw invalid("args", "github: The stored token could not be read. Sign in again.", {
+								message: messages.message("tokenUnreadable"),
+							});
+						return run(value, ctx.abortSignal);
 					},
 					ctx,
 				);
@@ -240,7 +264,6 @@ export default defineFacet((host, self) => {
 				{ thing, person, attempt }: { thing: CredentialId; person: PersonId; attempt: Static<typeof AttemptId> },
 				ctx: Ctx<PiRoamPrincipal>,
 			) => {
-				const previous = await rowOf(thing, ctx);
 				let keyText = "";
 				const { token: stored } = await saveSignInCredential(
 					{ person, attempt, flow: GITHUB_FLOW, thing, binding: "unbound" },
@@ -250,31 +273,37 @@ export default defineFacet((host, self) => {
 								? (credential as { key: unknown }).key
 								: undefined;
 						if (typeof key !== "string" || key === "")
-							throw refusal("The sign-in did not hold a token. Sign in again.");
+							throw invalid("args", "github: The sign-in did not hold a token. Sign in again.", {
+								message: messages.message("tokenNotHeld"),
+							});
 						keyText = key;
 						return { value: key, metadata: {} };
 					},
 					ctx,
 				);
-				const login = await verifyToken(keyText).catch(() => "");
+				const login = await verifyToken(keyText, fetch, ctx.abortSignal).catch(() => "");
 				keyText = "";
 				const secrets = await ctx.get(Secrets, {});
-				if (previous !== undefined && previous.token !== "" && previous.token !== stored) {
-					await secrets.remove({ thing, token: previous.token }, ctx).catch(() => undefined);
-				}
-				await storeSelf.tx((tx) => {
+				// The row commits first, naming the displaced token as the one this transaction saw; only then
+				// does the old secret leave the vault (an interrupted call that committed is reconciled at
+				// serve-open against the row, above).
+				const previous = await storeSelf.tx(async (tx) => {
+					const row = await tx.get(credentials, { credential: thing });
 					tx.put(credentials, { credential: thing, token: stored, login });
+					return row?.token ?? "";
 				}, ctx);
+				if (previous !== "" && previous !== stored) {
+					await secrets.remove({ thing, token: previous }, ctx).catch(() => undefined);
+				}
 				return login;
 			},
 			forget: async ({ thing }: { thing: CredentialId }, ctx: Ctx<PiRoamPrincipal>) => {
-				const doc = await rowOf(thing, ctx);
-				if (doc !== undefined && doc.token !== "") {
-					await (await ctx.get(Secrets, {})).remove({ thing, token: doc.token }, ctx).catch(() => undefined);
-					await storeSelf.tx((tx) => {
-						tx.update(credentials, { credential: thing }, { token: "", login: "" });
-					}, ctx);
-				}
+				// The row goes first (no live credential points at the secret), then every secret of this
+				// credential leaves the vault: a vault failure cannot leave a half-forgotten credential.
+				await storeSelf.tx((tx) => {
+					tx.delete(credentials, { credential: thing });
+				}, ctx);
+				await (await ctx.get(Secrets, {})).keepOnly({ thing }, ctx).catch(() => undefined);
 				for (const [id, kept] of proposals) {
 					if (kept.thing !== thing) continue;
 					proposals.delete(id);
@@ -285,8 +314,8 @@ export default defineFacet((host, self) => {
 			test: async ({ thing, repos }: { thing: CredentialId; repos: string[] }, ctx: Ctx<PiRoamPrincipal>) =>
 				withToken(
 					thing,
-					async (token) => {
-						const login = await verifyToken(token).catch(() => "");
+					async (token, signal) => {
+						const login = await verifyToken(token, fetch, signal).catch(() => "");
 						const checked: TestResult["repos"] = [];
 						for (const written of repos) {
 							const repo = normalizeRepo(written);
@@ -294,7 +323,7 @@ export default defineFacet((host, self) => {
 								checked.push({ repo: written, ok: false, name: "" });
 								continue;
 							}
-							const read = await githubTry(token, `/repos/${repo.owner}/${repo.repo}`);
+							const read = await githubTry(token, `/repos/${repo.owner}/${repo.repo}`, fetch, signal);
 							const name =
 								read.ok &&
 								typeof read.value === "object" &&
@@ -313,11 +342,15 @@ export default defineFacet((host, self) => {
 				const repo = repoOf(input);
 				return withToken(
 					thing,
-					async (token) => {
-						const value = (await githubJson(token, "GET", `/repos/${repo.owner}/${repo.repo}`)) as Record<
-							string,
-							JsonValue
-						>;
+					async (token, signal) => {
+						const value = (await githubJson(
+							token,
+							"GET",
+							`/repos/${repo.owner}/${repo.repo}`,
+							undefined,
+							fetch,
+							signal,
+						)) as Record<string, JsonValue>;
 						return {
 							fullName: textOf(value.full_name),
 							description: textOf(value.description),
@@ -336,11 +369,14 @@ export default defineFacet((host, self) => {
 				const repo = repoOf(input);
 				return withToken(
 					thing,
-					async (token) => {
+					async (token, signal) => {
 						const value = await githubJson(
 							token,
 							"GET",
 							`/repos/${repo.owner}/${repo.repo}/issues?state=${state}&per_page=30`,
+							undefined,
+							fetch,
+							signal,
 						);
 						if (!Array.isArray(value)) return [];
 						return value.map((item) => {
@@ -380,21 +416,30 @@ export default defineFacet((host, self) => {
 				const repo = repoOf(input);
 				return withToken(
 					thing,
-					async (token) => {
+					async (token, signal) => {
 						if (kind === "pr") {
-							if (head === undefined) throw refusal("Opening a pull request needs its head branch.");
-							const value = (await githubJson(token, "POST", `/repos/${repo.owner}/${repo.repo}/pulls`, {
-								title,
-								body,
-								head,
-								...(base === undefined ? {} : { base }),
-							})) as Record<string, JsonValue>;
+							if (head === undefined)
+								throw invalid("args", "github: Opening a pull request needs its head branch.", {
+									message: messages.message("prNeedsHead"),
+								});
+							const value = (await githubJson(
+								token,
+								"POST",
+								`/repos/${repo.owner}/${repo.repo}/pulls`,
+								{ title, body, head, ...(base === undefined ? {} : { base }) },
+								fetch,
+								signal,
+							)) as Record<string, JsonValue>;
 							return { number: numberOf(value.number), url: textOf(value.html_url), kind };
 						}
-						const value = (await githubJson(token, "POST", `/repos/${repo.owner}/${repo.repo}/issues`, {
-							title,
-							body,
-						})) as Record<string, JsonValue>;
+						const value = (await githubJson(
+							token,
+							"POST",
+							`/repos/${repo.owner}/${repo.repo}/issues`,
+							{ title, body },
+							fetch,
+							signal,
+						)) as Record<string, JsonValue>;
 						return { number: numberOf(value.number), url: textOf(value.html_url), kind };
 					},
 					ctx,
@@ -407,12 +452,14 @@ export default defineFacet((host, self) => {
 				const repo = repoOf(input);
 				return withToken(
 					thing,
-					async (token) => {
+					async (token, signal) => {
 						const value = (await githubJson(
 							token,
 							"PATCH",
 							`/repos/${repo.owner}/${repo.repo}/issues/${number}`,
 							{ state: "closed" },
+							fetch,
+							signal,
 						)) as Record<string, JsonValue>;
 						return { number: numberOf(value.number) || number, state: textOf(value.state) || "closed" };
 					},
@@ -438,15 +485,14 @@ export default defineFacet((host, self) => {
 				const repo = repoOf(input);
 				return withToken(
 					thing,
-					async (token) => {
+					async (token, signal) => {
 						const value = (await githubJson(
 							token,
 							"PUT",
 							`/repos/${repo.owner}/${repo.repo}/pulls/${number}/merge`,
-							{
-								merge_method: mergeMethod,
-								...(sha === undefined ? {} : { sha }),
-							},
+							{ merge_method: mergeMethod, ...(sha === undefined ? {} : { sha }) },
+							fetch,
+							signal,
 						)) as Record<string, JsonValue>;
 						return { merged: value.merged === true, sha: textOf(value.sha) };
 					},
@@ -463,14 +509,27 @@ export default defineFacet((host, self) => {
 				ctx: Ctx<PiRoamPrincipal>,
 			) => {
 				const repo = repoOf(input);
+				if (!isPushBranch(branch))
+					throw invalid(
+						"args",
+						"github: Only main and agent/<name>-<task> branches can be pushed, and only as fast-forwards.",
+						{ message: messages.message("badBranch") },
+					);
 				await sweep();
 				return withToken(
 					thing,
-					async (token) => {
-						const kept = await proposePush({ repo, branch, bundle: Uint8Array.from(bundle), token });
+					async (token, signal) => {
+						const kept = await proposePush(
+							{ repo, branch, bundle: Uint8Array.from(bundle), token },
+							fetch,
+							signal,
+						);
 						const id = uuidv7().toString();
-						proposals.set(id, { ...kept, thing });
-						return { ...kept.summary, id };
+						// The kept summary carries its own id (its schema requires one): `proposalSummary` and the
+						// gate's key read the same words `proposePush` answered.
+						const stamped = { ...kept, summary: { ...kept.summary, id } };
+						proposals.set(id, { ...stamped, thing });
+						return stamped.summary;
 					},
 					ctx,
 				);
@@ -478,15 +537,13 @@ export default defineFacet((host, self) => {
 			proposalSummary: async ({ thing, proposal }: { thing: CredentialId; proposal: string }) => {
 				await sweep();
 				const kept = proposals.get(proposal);
-				if (kept === undefined || kept.thing !== thing)
-					throw refusal("That proposal is gone or has expired. Propose the push again.");
+				if (kept === undefined || kept.thing !== thing) throw proposalGone();
 				return kept.summary;
 			},
 			push: async ({ thing, proposal }: { thing: CredentialId; proposal: string }, ctx: Ctx<PiRoamPrincipal>) => {
 				await sweep();
 				const kept = proposals.get(proposal);
-				if (kept === undefined || kept.thing !== thing)
-					throw refusal("That proposal is gone or has expired. Propose the push again.");
+				if (kept === undefined || kept.thing !== thing) throw proposalGone();
 				const repo = repoOf(kept.summary.repo);
 				await withToken(
 					thing,
@@ -550,7 +607,13 @@ export default defineFacet((host, self) => {
 				proposePush: ({ repo, branch, bundle }, ctx) =>
 					store.proposePush({ thing, repo: paired(repo).key, branch, bundle }, ctx),
 				proposalSummary: ({ proposal }, ctx) => store.proposalSummary({ thing, proposal }, ctx),
-				push: ({ proposal }, ctx) => store.push({ thing, proposal }, ctx),
+				push: async ({ proposal }, ctx) => {
+					// Pairing is re-checked at push time: unpairing after the proposal was made (and approved)
+					// stops the push here, fail-closed, before the store touches the bundle.
+					const summary = await store.proposalSummary({ thing, proposal }, ctx);
+					paired(summary.repo);
+					return store.push({ thing, proposal }, ctx);
+				},
 			};
 		},
 		making: async ({ thing, input, by }, ctx) => {

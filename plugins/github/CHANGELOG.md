@@ -2,6 +2,15 @@
 
 ### Fixed
 
+- The push gate now reads and keys the proposal before accepting a settled approval: an approval answers
+  only the exact proposal a person was shown, never a different one swapped under the same call.
+- A proposal's file list past the cap now ends with an "…and N more" line (commits already did), so the
+  approval never silently truncates what it asks about.
+- Unpairing a repository after a proposal was made stops its push: pairing is re-checked at push time.
+- Vault and row now move together in `adopt`/`forget` (the displaced secret leaves after the row commits;
+  `forget` deletes the row, then the secrets), reconciled at serve-open; stale proposal bundle dirs from
+  an earlier run are swept by age. Refusals from the kind's methods now carry their catalogued messages
+  (English text unchanged apart from the `github: ` prefix).
 - A first-push proposal is now scoped at the branch's merge-base with the repository's default branch (named
   as the proposal's `base`, shown on the approval card), instead of diffing against the empty tree and asking a
   person to approve the branch's whole ancestry and tree — including everything already on GitHub. A first push

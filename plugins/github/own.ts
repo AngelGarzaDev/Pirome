@@ -1,8 +1,7 @@
 // The plugin's own pure rules (no I/O, no facet imports, so every facet may import them): which repositories a
-// credential serves, which branches may be pushed, and how a token may travel with git. Ported from Pi Durable
-// Harness's git policy (`src/git/git-policy.ts`, `src/git/github-repos.ts`, audit H1): the token is offered only
-// to github.com over https, only as an authorization header carried in the environment — never in a URL, on a
-// command line, in a file, or in a log.
+// credential serves and which branches may be pushed. The token's rules — offered only to github.com over
+// https, only as an authorization header carried in the environment, never in a URL, on a command line, in a
+// file, or in a log — live in `own.server.ts`.
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { CredentialKind } from "./contract.ts";
 
@@ -75,43 +74,10 @@ export function repoKeysOf(repos: readonly string[]): readonly string[] {
 	return repos.map((repo) => normalizeRepo(repo)?.key ?? repo.trim().toLowerCase());
 }
 
-/** Only `main` and `agent/<name>-<task>` branches (at most 80 characters) may be pushed. */
+/** Only `main` and `agent/<name>-<task>` branches (at most 80 characters) may be pushed. The token's travel (`tokenGitConfig`, `redact`) lives in `own.server.ts`: it uses Node's `Buffer`, and this module is imported by the page. */
 export const AGENT_BRANCH = /^agent\/[a-z0-9]+(-[a-z0-9]+)+$/;
 export function isPushBranch(name: unknown): boolean {
 	return typeof name === "string" && name.length <= 80 && (name === "main" || AGENT_BRANCH.test(name));
-}
-
-/**
- * The git settings that send `token` to `remote`'s host, riding in the environment (`GIT_CONFIG_*`) so the
- * value is never on a command line or in a file. Only https to github.com gets the token; any other host —
- * including one saved before this rule — gets no credentials at all.
- */
-export function tokenGitConfig(remote: string, token: string): Record<string, string> | undefined {
-	let parsed: URL;
-	try {
-		parsed = new URL(remote);
-	} catch {
-		return undefined;
-	}
-	if (
-		parsed.protocol !== "https:" ||
-		parsed.hostname !== GITHUB_HOST ||
-		parsed.username !== "" ||
-		parsed.password !== ""
-	)
-		return undefined;
-	return {
-		GIT_CONFIG_COUNT: "1",
-		GIT_CONFIG_KEY_0: `http.${parsed.origin}/.extraheader`,
-		GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
-	};
-}
-
-/** A failure's words with every trace of `token` (and its base64 form) taken out, for any place a person or the model reads. */
-export function redact(text: string, token: string): string {
-	if (token === "") return text;
-	const encoded = Buffer.from(`x-access-token:${token}`).toString("base64");
-	return text.split(token).join("…").split(encoded).join("…");
 }
 
 /** A refusal in this plugin's own words, shown as it is where a person or the model reads it. */

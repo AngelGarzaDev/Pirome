@@ -4,13 +4,13 @@
 // ancestry and tree already on GitHub. A tip sharing no history with the default branch is refused instead.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { promisify } from "node:util";
 import type { GithubRepo } from "../own.ts";
-import { dropProposal, proposePush } from "../push.ts";
+import { dropProposal, PROPOSAL_MS, proposePush, sweepStaleProposals } from "../push.ts";
 
 const exec = promisify(execFile);
 
@@ -119,4 +119,49 @@ it("refuses a first push that shares no history with the default branch", async 
 		),
 		/shares no history with main/,
 	);
+});
+
+it("counts the files beyond the listing cap instead of truncating silently", async () => {
+	const baseSha = await git(["rev-parse", "HEAD"]);
+	await git(["checkout", "-q", "-b", "agent/test-many-files"]);
+	for (let i = 0; i < 305; i++) await writeFile(join(source, `file-${i}.txt`), "x\n");
+	await git(["add", "."]);
+	await git(["commit", "-q", "-m", "many files"]);
+	const bundlePath = join(dir, "push.bundle");
+	await git(["bundle", "create", bundlePath, "agent/test-many-files"]);
+
+	const kept = await proposePush(
+		{
+			repo: { ...repo, remoteUrl: source },
+			branch: "agent/test-many-files",
+			bundle: await readFile(bundlePath),
+			token: "test-token",
+		},
+		fakeGitHub(baseSha),
+	);
+	try {
+		assert.equal(kept.summary.files.length, 301);
+		assert.deepEqual(kept.summary.files.at(-1), { status: "", path: "…and 5 more" });
+	} finally {
+		await dropProposal(kept);
+	}
+});
+
+it("sweeps proposal dirs older than the proposal window, keeping fresh ones", async () => {
+	const stale = await mkdtemp(join(tmpdir(), "pirome-github-push-"));
+	const fresh = await mkdtemp(join(tmpdir(), "pirome-github-push-"));
+	const other = await mkdtemp(join(tmpdir(), "pirome-other-"));
+	try {
+		const longAgo = new Date(Date.now() - PROPOSAL_MS - 60_000);
+		await utimes(stale, longAgo, longAgo);
+		await utimes(other, longAgo, longAgo);
+		await sweepStaleProposals();
+		await assert.rejects(stat(stale), "the stale proposal dir is gone");
+		await stat(fresh);
+		await stat(other);
+	} finally {
+		await rm(stale, { recursive: true, force: true });
+		await rm(fresh, { recursive: true, force: true });
+		await rm(other, { recursive: true, force: true });
+	}
 });

@@ -76,6 +76,7 @@ function PushApprovalForm({
 	canAnswer,
 	pending,
 }: RequestFormProps<{ readonly summary: string }, { readonly allow: boolean }>) {
+	const { t } = useMessages(messages);
 	const [handsFree, setHandsFree] = useState(readHandsFree);
 	useEffect(() => {
 		const sync = () => setHandsFree(readHandsFree());
@@ -96,7 +97,7 @@ function PushApprovalForm({
 					disabled={!canAnswer || pending}
 					onClick={() => void answer({ allow: true })}
 				>
-					Approve push
+					{t("approvePush")}
 				</button>
 				<button
 					type="button"
@@ -104,7 +105,7 @@ function PushApprovalForm({
 					disabled={!canAnswer || pending}
 					onClick={() => void answer({ allow: false })}
 				>
-					Deny
+					{t("deny")}
 				</button>
 			</div>
 		</div>
@@ -155,7 +156,10 @@ function GitHubMake({ onState, blocked }: MakeProps<InputOf<typeof CredentialKin
 /** A credential's Settings: its sign-in, its repositories, and a test of the token against GitHub. */
 function CredentialSettings({ held }: ThingViewProps<typeof CredentialKind, ["repos", "login", "hasToken"]>) {
 	const { t } = useMessages(messages);
-	const action = useAction(held);
+	// One action per control: saving, testing, and signing in again neither busy nor error each other.
+	const saveAction = useAction(held);
+	const testAction = useAction(held);
+	const signInAction = useAction(held);
 	const configure = held.can.configure;
 	const signIn = held.can.signIn;
 	const [draft, setDraft] = useState<string | undefined>(undefined);
@@ -177,7 +181,7 @@ function CredentialSettings({ held }: ThingViewProps<typeof CredentialKind, ["re
 				<Form
 					onSubmit={(event) => {
 						event.preventDefault();
-						void action.run(async (ctx) => {
+						void saveAction.run(async (ctx) => {
 							await configure.setRepos({ repos: reposOf(reposText) }, ctx);
 							setDraft(undefined);
 						});
@@ -195,19 +199,20 @@ function CredentialSettings({ held }: ThingViewProps<typeof CredentialKind, ["re
 						<RowNote>{t("reposHint")}</RowNote>
 					</Stack>
 					<Stack align="start" gap="small">
-						<Button data-github-save-repos="" pending={action.pending} type="submit">
+						<Button data-github-save-repos="" pending={saveAction.pending} type="submit">
 							{t("saveRepos")}
 						</Button>
 					</Stack>
+					<ErrorLine text={saveAction.error} />
 				</Form>
 			) : null}
 			{configure !== undefined ? (
 				<Stack gap="small">
 					<Button
 						data-github-test=""
-						pending={action.pending}
+						pending={testAction.pending}
 						onClick={() =>
-							void action.run(async (ctx) => {
+							void testAction.run(async (ctx) => {
 								const result = await configure.test({}, ctx);
 								setTested(
 									result.login === ""
@@ -219,20 +224,23 @@ function CredentialSettings({ held }: ThingViewProps<typeof CredentialKind, ["re
 					>
 						{t("testToken")}
 					</Button>
+					<ErrorLine text={testAction.error} />
 					{tested === undefined ? null : <RowNote>{tested}</RowNote>}
 				</Stack>
 			) : null}
 			{signIn === undefined ? null : (
-				<SignInForm
-					Icon={KeyIcon}
-					flow={GITHUB_FLOW}
-					label={t("signInAgain")}
-					name="GitHub"
-					onDone={(attempt) => void action.run((ctx) => signIn.signInAgain({ attempt }, ctx))}
-					press="row"
-				/>
+				<>
+					<SignInForm
+						Icon={KeyIcon}
+						flow={GITHUB_FLOW}
+						label={t("signInAgain")}
+						name="GitHub"
+						onDone={(attempt) => void signInAction.run((ctx) => signIn.signInAgain({ attempt }, ctx))}
+						press="row"
+					/>
+					<ErrorLine text={signInAction.error} />
+				</>
 			)}
-			<ErrorLine text={action.error} />
 		</Stack>
 	);
 }
