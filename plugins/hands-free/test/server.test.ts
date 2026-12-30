@@ -169,6 +169,36 @@ it("lets the page play read-aloud audio from blob URLs", async () => {
 	assert.match(policy, /media-src[^;]*blob:/, `page CSP allows blob: media (got: ${policy.slice(0, 200)})`);
 });
 
+async function postTurnNote(body: unknown, signedIn = true): Promise<Response> {
+	return fetch(`http://127.0.0.1:${t.port}/x/pirome.hands-free/turn-note`, {
+		method: "POST",
+		headers: {
+			...(signedIn ? { Authorization: `Bearer ${token}` } : {}),
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify(body),
+	});
+}
+
+it("refuses a turn note without a sign-in, like dictation itself", async () => {
+	const res = await postTurnNote({ session: "s1", requestId: "r1" }, false);
+	assert.equal(res.status, 401);
+});
+
+it("rejects a turn note missing its session or request id", async () => {
+	for (const body of [{ requestId: "r1" }, { session: "s1" }, { session: "", requestId: "r1" }]) {
+		const res = await postTurnNote(body);
+		assert.equal(res.status, 400, JSON.stringify(body));
+		assert.match(await res.text(), /could not be read/);
+	}
+});
+
+it("answers a turn note for a session that is not there with the reason", async () => {
+	const res = await postTurnNote({ session: "no-such-session", requestId: "r1" });
+	assert.equal(res.status, 500);
+	assert.match(await res.text(), /could not tell the agent/);
+});
+
 it("speaks through the configured service, and names its error when refused", async () => {
 	const ok = await postSpeak();
 	assert.equal(ok.status, 200);

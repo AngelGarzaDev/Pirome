@@ -1,12 +1,26 @@
-import { BACKGROUND_CONTEXT, contribute, defineFacet, method, reportError, str } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpResponse, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { SpeechKind, SpeechSettings } from "./contract.ts";
+import {
+	BACKGROUND_CONTEXT,
+	contribute,
+	defineFacet,
+	type Host,
+	method,
+	type PiRoamPrincipal,
+	reportError,
+	type SessionId,
+	str,
+} from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { Http, type HttpResponse, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { SpeechKind, SpeechSettings, TurnNote } from "./contract.ts";
 import { handsFreePlugin } from "./plugin.ts";
 import {
 	buildSpeakRequest,
 	buildTranscribeRequest,
 	cleanSettings,
 	DEFAULT_SETTINGS,
+	deliverTurnNote,
+	HANDS_FREE_TURN_NOTE,
 	resolveSecretRef,
 	type SpeechSettingsValue,
 	upstreamErrorText,
@@ -303,6 +317,74 @@ async function speak(
 	};
 }
 
+/**
+ * Places one dictated turn's hands-free note into its session (`POST` from the page right after a
+ * dictated turn is submitted): the plugin's own input, steered into the run that turn started so
+ * the agent reads it before its reply — placed only once that run is seen working, and dropped
+ * (answered `placed: false`, no error) if it never shows. The page's sign-in is the only authority
+ * needed: the note says nothing the signer did not just dictate in this session. A session that
+ * cannot be read or written is a logged failure, never a silent drop.
+ */
+async function turnNote(
+	request: { body: (max: number) => AsyncIterable<Uint8Array> },
+	serverHost: Pick<Host<PiRoamPrincipal>, "root">,
+	ctx: { principal?: { kind?: string } },
+): Promise<HttpResponse> {
+	if (ctx.principal?.kind !== "person") {
+		return { kind: "error", status: 403, message: "You must be signed in to dictate." };
+	}
+	let body: { session?: unknown; conversation?: unknown; requestId?: unknown };
+	try {
+		const bytes = await readBody(request, 16 * 1024);
+		body = JSON.parse(new TextDecoder().decode(bytes)) as typeof body;
+	} catch {
+		return { kind: "error", status: 400, message: "That turn note could not be read." };
+	}
+	const session =
+		typeof body.session === "string" && body.session.length > 0 && body.session.length <= 200 ? body.session : null;
+	const requestId =
+		typeof body.requestId === "string" && body.requestId.length > 0 && body.requestId.length <= 200
+			? body.requestId
+			: null;
+	const conversation =
+		typeof body.conversation === "string" && body.conversation.length > 0 && body.conversation.length <= 200
+			? body.conversation
+			: undefined;
+	if (session === null || requestId === null) {
+		return { kind: "error", status: 400, message: "That turn note could not be read." };
+	}
+	try {
+		const placed = await serverHost.root(async (root) => {
+			const control = await root.get(SessionControl, { session: session as SessionId });
+			const inConversation = conversation === undefined ? {} : { conversation: conversation as ConversationKey };
+			return deliverTurnNote({
+				working: async () => (await control.answer(inConversation, root)).state === "working",
+				place: async () => {
+					await control.send(
+						{
+							...inConversation,
+							text: HANDS_FREE_TURN_NOTE,
+							author: { kind: "plugin", plugin: handsFreePlugin.name, name: "Hands-free" },
+							entry: { kind: TurnNote.kind, data: { at: Date.now() } },
+							requestId,
+							whenBusy: "steer",
+						},
+						root,
+					);
+				},
+			});
+		}, BACKGROUND_CONTEXT);
+		return { kind: "json", value: { placed: placed === "placed" } };
+	} catch (error) {
+		return fail(
+			500,
+			"Hands-free could not tell the agent this turn is spoken.",
+			"hands-free: turn note failed",
+			error,
+		);
+	}
+}
+
 export default defineFacet((host) => {
 	host.serve(VoiceStore, (_params, self) => {
 		const doc = self.document(SettingsDoc);
@@ -354,6 +436,17 @@ export default defineFacet((host) => {
 	contribute(host, handsFreePlugin.id("page-media"), (self) =>
 		self.contribute(Http, { csp: { "media-src": ["blob:"] } }),
 	);
+
+	contribute(host, handsFreePlugin.id("turn-note"), (self) => {
+		const serverHost = self.registry(ServerRuntime).value.host;
+		self.contribute(Http, {
+			routes: {
+				[`POST ${handsFreePlugin.route("turn-note")}`]: {
+					handler: (request, ctx) => turnNote(request, serverHost, ctx),
+				},
+			},
+		});
+	});
 
 	contribute(host, handsFreePlugin.id("speak"), (self) => {
 		const speech = self.get(VoiceStore, {});
