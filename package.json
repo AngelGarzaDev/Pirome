@@ -37,7 +37,6 @@
 	"exports": {
 		"./plugins/dockhand-approvals/contract.ts": "./plugins/dockhand-approvals/contract.ts",
 		"./plugins/github/contract.ts": "./plugins/github/contract.ts",
-		"./plugins/hands-free/contract.ts": "./plugins/hands-free/contract.ts",
 		"./plugins/schedules/contract.ts": "./plugins/schedules/contract.ts"
 	}
 }
