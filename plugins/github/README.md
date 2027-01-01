@@ -24,9 +24,7 @@ pieces: the vault, Auth's sign-in flows, kind ticks in place of grant files, and
   branch, only `main` or `agent/<name>-<task>`, fast-forward only), and lists what it would send. The `push`
   tool's gate raises a request a person answers with those exact commits and files; only then does the server
   push, the token traveling in the environment (`GIT_CONFIG_*` extraheader) to github.com over https alone.
-  The approval form's buttons grow while hands-free mode is on in that browser (`pirome.hands-free`'s toggle,
-  remembered under its storage key): a large tap target for voice-driven use, but still a tap — never a voice
-  answer — so the consent stays physical.
+  The approval is answered by a tap — never a voice answer — so the consent stays physical, even mid-call.
   A first push of a new branch is scoped at its merge-base with the repository's default branch, so the card
   lists only what the branch adds; a branch sharing no history with the default branch is refused rather than
   listed whole against the empty tree.

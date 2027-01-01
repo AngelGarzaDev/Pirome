@@ -18,6 +18,10 @@
 
 ### Changed
 
+- Removed the hands-free plugin's large push-approval buttons: they sized by that plugin's mode signal,
+  which is gone with the plugin (voice is now provided by the external `mark.voice` plugin over
+  `earendil-works/sts-server`, which exposes no mode signal to react to). Approval buttons are ordinary-sized
+  again; a person's tap still decides, never a voice.
 - Tool descriptions front-load the push workflow and its rules (never push with bash — it has no token;
   commit, bundle one branch, propose, approved push; `main` or `agent/<name>-<task>` branches only,
   fast-forward; `credential` is the credential thing's id and `repo` its paired `owner/repo`), so an
